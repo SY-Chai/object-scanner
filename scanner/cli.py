@@ -5,11 +5,13 @@ import asyncio
 import os
 import sys
 import time
+from contextlib import AsyncExitStack
 from pathlib import Path
 
 import numpy as np
 from dotenv import load_dotenv
 from hebbian_rua import StationClient
+from opentelemetry import trace
 
 from scanner import model as mjcf
 from scanner.robot import MotionRefused, ScannerRobot
@@ -67,7 +69,7 @@ async def scan(arguments: argparse.Namespace) -> None:
         raise SystemExit(f"Set {key_variable} ({key_source}) in .env or the environment.")
     print(f"Provider: {arguments.provider}, model: {model_name}")
     run_directory = _run_directory("scan")
-    async with StationClient() as station:
+    async with StationClient() as station, AsyncExitStack() as models:
         arm = await station.resolve_arm_name(arguments.arm)
         camera = await _pick_wrist_camera(station, arguments.wrist_camera)
         async with station.holding_lease("object scanner", required_cameras=[camera]) as lease:
@@ -76,6 +78,29 @@ async def scan(arguments: argparse.Namespace) -> None:
                 auto_approve_recovery=arguments.sim,
             )
             await robot.ensure_enabled()
+            if arguments.fast_model:
+                from scanner.fast_slow_agent import FastDecision, open_model
+                from scanner.supervision import FastSupervisor
+
+                robot.supervisor = FastSupervisor(
+                    station,
+                    arm,
+                    [camera],
+                    await open_model(
+                        models,
+                        arguments.fast_provider,
+                        arguments.fast_model,
+                        FastDecision,
+                        effort="low",
+                        fast=True,
+                        tracer_provider=trace.NoOpTracerProvider(),
+                    ),
+                    optional_cameras=arguments.watch_camera,
+                )
+                print(
+                    f"Fast supervision: {arguments.fast_provider} {arguments.fast_model} "
+                    f"watching {[camera, *arguments.watch_camera]}"
+                )
             agent = ScannerAgent(
                 robot,
                 model_name,
@@ -281,6 +306,18 @@ def main() -> None:
         "(default: loose on the table).",
     )
     scan_command.add_argument("--task", default=DEFAULT_TASK)
+    scan_command.add_argument(
+        "--fast-provider", choices=["openai", "anthropic", "gemini"], default="anthropic",
+        help="Provider of the fast model that watches pick_and_show moves.",
+    )
+    scan_command.add_argument(
+        "--fast-model",
+        help="Fast model ID (e.g. claude-haiku-5-5). Without it, moves run unsupervised.",
+    )
+    scan_command.add_argument(
+        "--watch-camera", action="append", default=[],
+        help="Extra station camera the fast model sees, e.g. phone_pi. Repeatable.",
+    )
     scan_command.add_argument("--max-turns", type=int, default=40)
     scan_command.set_defaults(handler=lambda a: asyncio.run(scan(a)))
 

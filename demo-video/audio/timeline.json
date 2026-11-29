@@ -1,0 +1,687 @@
+{
+ "lines": [
+  {
+   "id": "hook1",
+   "text": "Robots learn in simulation.",
+   "start": 1.2,
+   "end": 3.2,
+   "words": [
+    {
+     "word": "Robots",
+     "start": 1.2,
+     "end": 1.76
+    },
+    {
+     "word": "learn",
+     "start": 1.76,
+     "end": 2.12
+    },
+    {
+     "word": "in",
+     "start": 2.12,
+     "end": 2.4
+    },
+    {
+     "word": "simulation.",
+     "start": 2.4,
+     "end": 2.84
+    }
+   ]
+  },
+  {
+   "id": "hook2",
+   "text": "But a simulation only knows the objects someone modelled by hand.",
+   "start": 3.55,
+   "end": 7.65,
+   "words": [
+    {
+     "word": "But",
+     "start": 3.55,
+     "end": 3.87
+    },
+    {
+     "word": "a",
+     "start": 3.87,
+     "end": 4.13
+    },
+    {
+     "word": "simulation",
+     "start": 4.13,
+     "end": 4.63
+    },
+    {
+     "word": "only",
+     "start": 4.63,
+     "end": 5.35
+    },
+    {
+     "word": "knows",
+     "start": 5.35,
+     "end": 5.59
+    },
+    {
+     "word": "the",
+     "start": 5.59,
+     "end": 5.81
+    },
+    {
+     "word": "objects",
+     "start": 5.81,
+     "end": 6.19
+    },
+    {
+     "word": "someone",
+     "start": 6.19,
+     "end": 6.55
+    },
+    {
+     "word": "modelled",
+     "start": 6.55,
+     "end": 6.83
+    },
+    {
+     "word": "by",
+     "start": 6.83,
+     "end": 7.15
+    },
+    {
+     "word": "hand.",
+     "start": 7.15,
+     "end": 7.39
+    }
+   ]
+  },
+  {
+   "id": "meet",
+   "text": "Meet Object Scanner.",
+   "start": 8.4,
+   "end": 10.6,
+   "words": [
+    {
+     "word": "Meet",
+     "start": 8.4,
+     "end": 8.96
+    },
+    {
+     "word": "Object",
+     "start": 8.96,
+     "end": 9.64
+    },
+    {
+     "word": "Scanner.",
+     "start": 9.64,
+     "end": 9.94
+    }
+   ]
+  },
+  {
+   "id": "place",
+   "text": "Put anything on the table,",
+   "start": 11.15,
+   "end": 13.6,
+   "words": [
+    {
+     "word": "Put",
+     "start": 11.15,
+     "end": 11.67
+    },
+    {
+     "word": "anything",
+     "start": 11.67,
+     "end": 12.15
+    },
+    {
+     "word": "on",
+     "start": 12.15,
+     "end": 12.45
+    },
+    {
+     "word": "the",
+     "start": 12.45,
+     "end": 12.61
+    },
+    {
+     "word": "table,",
+     "start": 12.61,
+     "end": 12.81
+    }
+   ]
+  },
+  {
+   "id": "look",
+   "text": "and a robot arm looks at it from every angle,",
+   "start": 13.8,
+   "end": 16.75,
+   "words": [
+    {
+     "word": "and",
+     "start": 13.8,
+     "end": 13.92
+    },
+    {
+     "word": "a",
+     "start": 13.92,
+     "end": 14.2
+    },
+    {
+     "word": "robot",
+     "start": 14.2,
+     "end": 14.4
+    },
+    {
+     "word": "arm",
+     "start": 14.4,
+     "end": 14.8
+    },
+    {
+     "word": "looks",
+     "start": 14.8,
+     "end": 15.32
+    },
+    {
+     "word": "at",
+     "start": 15.32,
+     "end": 15.52
+    },
+    {
+     "word": "it",
+     "start": 15.52,
+     "end": 15.64
+    },
+    {
+     "word": "from",
+     "start": 15.62,
+     "end": 15.84
+    },
+    {
+     "word": "every",
+     "start": 15.84,
+     "end": 16.24
+    },
+    {
+     "word": "angle,",
+     "start": 16.24,
+     "end": 16.5
+    }
+   ]
+  },
+  {
+   "id": "poke",
+   "text": "pokes it to find what moves,",
+   "start": 17.05,
+   "end": 19.9,
+   "words": [
+    {
+     "word": "pokes",
+     "start": 17.05,
+     "end": 17.87
+    },
+    {
+     "word": "it",
+     "start": 17.87,
+     "end": 18.13
+    },
+    {
+     "word": "to",
+     "start": 18.13,
+     "end": 18.31
+    },
+    {
+     "word": "find",
+     "start": 18.31,
+     "end": 18.63
+    },
+    {
+     "word": "what",
+     "start": 18.63,
+     "end": 18.95
+    },
+    {
+     "word": "moves,",
+     "start": 18.95,
+     "end": 19.29
+    }
+   ]
+  },
+  {
+   "id": "turn",
+   "text": "and picks it up to see the far side.",
+   "start": 20.2,
+   "end": 23.5,
+   "words": [
+    {
+     "word": "and",
+     "start": 20.2,
+     "end": 20.68
+    },
+    {
+     "word": "picks",
+     "start": 20.68,
+     "end": 21.06
+    },
+    {
+     "word": "it",
+     "start": 21.06,
+     "end": 21.28
+    },
+    {
+     "word": "up",
+     "start": 21.28,
+     "end": 21.46
+    },
+    {
+     "word": "to",
+     "start": 21.46,
+     "end": 21.7
+    },
+    {
+     "word": "see",
+     "start": 21.7,
+     "end": 21.96
+    },
+    {
+     "word": "the",
+     "start": 21.96,
+     "end": 22.28
+    },
+    {
+     "word": "far",
+     "start": 22.28,
+     "end": 22.56
+    },
+    {
+     "word": "side.",
+     "start": 22.56,
+     "end": 22.94
+    }
+   ]
+  },
+  {
+   "id": "build",
+   "text": "An AI agent turns those photos into parts, joints and textures,",
+   "start": 24.2,
+   "end": 29.3,
+   "words": [
+    {
+     "word": "An",
+     "start": 24.2,
+     "end": 24.42
+    },
+    {
+     "word": "AI",
+     "start": 24.42,
+     "end": 24.8
+    },
+    {
+     "word": "agent",
+     "start": 24.8,
+     "end": 25.2
+    },
+    {
+     "word": "turns",
+     "start": 25.2,
+     "end": 25.7
+    },
+    {
+     "word": "those",
+     "start": 25.7,
+     "end": 26.02
+    },
+    {
+     "word": "photos",
+     "start": 26.02,
+     "end": 26.38
+    },
+    {
+     "word": "into",
+     "start": 26.38,
+     "end": 26.92
+    },
+    {
+     "word": "parts,",
+     "start": 26.92,
+     "end": 27.3
+    },
+    {
+     "word": "joints",
+     "start": 28.02,
+     "end": 28.14
+    },
+    {
+     "word": "and",
+     "start": 28.46,
+     "end": 28.66
+    },
+    {
+     "word": "textures,",
+     "start": 28.66,
+     "end": 28.9
+    }
+   ]
+  },
+  {
+   "id": "verify",
+   "text": "then checks its own work: real on the left, model on the right.",
+   "start": 29.6,
+   "end": 33.85,
+   "words": [
+    {
+     "word": "then",
+     "start": 29.6,
+     "end": 29.94
+    },
+    {
+     "word": "checks",
+     "start": 29.94,
+     "end": 30.24
+    },
+    {
+     "word": "its",
+     "start": 30.24,
+     "end": 30.46
+    },
+    {
+     "word": "own",
+     "start": 30.46,
+     "end": 30.74
+    },
+    {
+     "word": "work:",
+     "start": 30.74,
+     "end": 30.98
+    },
+    {
+     "word": "real",
+     "start": 31.68,
+     "end": 31.8
+    },
+    {
+     "word": "on",
+     "start": 31.74,
+     "end": 31.92
+    },
+    {
+     "word": "the",
+     "start": 31.92,
+     "end": 32.18
+    },
+    {
+     "word": "left,",
+     "start": 32.18,
+     "end": 32.32
+    },
+    {
+     "word": "model",
+     "start": 33.0,
+     "end": 33.12
+    },
+    {
+     "word": "on",
+     "start": 33.04,
+     "end": 33.36
+    },
+    {
+     "word": "the",
+     "start": 33.36,
+     "end": 33.52
+    },
+    {
+     "word": "right.",
+     "start": 33.52,
+     "end": 33.66
+    }
+   ]
+  },
+  {
+   "id": "slow",
+   "text": "While a slow model plans each move,",
+   "start": 34.7,
+   "end": 38.55,
+   "words": [
+    {
+     "word": "While",
+     "start": 34.7,
+     "end": 35.24
+    },
+    {
+     "word": "a",
+     "start": 35.24,
+     "end": 35.78
+    },
+    {
+     "word": "slow",
+     "start": 35.78,
+     "end": 36.1
+    },
+    {
+     "word": "model",
+     "start": 36.1,
+     "end": 36.48
+    },
+    {
+     "word": "plans",
+     "start": 36.48,
+     "end": 36.96
+    },
+    {
+     "word": "each",
+     "start": 36.96,
+     "end": 37.34
+    },
+    {
+     "word": "move,",
+     "start": 37.34,
+     "end": 37.6
+    }
+   ]
+  },
+  {
+   "id": "fast",
+   "text": "a fast model watches every two seconds,",
+   "start": 38.75,
+   "end": 41.9,
+   "words": [
+    {
+     "word": "a",
+     "start": 38.75,
+     "end": 39.01
+    },
+    {
+     "word": "fast",
+     "start": 39.01,
+     "end": 39.37
+    },
+    {
+     "word": "model",
+     "start": 39.37,
+     "end": 39.73
+    },
+    {
+     "word": "watches",
+     "start": 39.73,
+     "end": 40.35
+    },
+    {
+     "word": "every",
+     "start": 40.35,
+     "end": 40.77
+    },
+    {
+     "word": "two",
+     "start": 40.77,
+     "end": 41.19
+    },
+    {
+     "word": "seconds,",
+     "start": 41.19,
+     "end": 41.53
+    }
+   ]
+  },
+  {
+   "id": "stop",
+   "text": "and stops the arm the moment something is off.",
+   "start": 42.15,
+   "end": 45.6,
+   "words": [
+    {
+     "word": "and",
+     "start": 42.15,
+     "end": 42.71
+    },
+    {
+     "word": "stops",
+     "start": 42.71,
+     "end": 43.01
+    },
+    {
+     "word": "the",
+     "start": 43.01,
+     "end": 43.35
+    },
+    {
+     "word": "arm",
+     "start": 43.35,
+     "end": 43.49
+    },
+    {
+     "word": "the",
+     "start": 43.49,
+     "end": 44.03
+    },
+    {
+     "word": "moment",
+     "start": 44.03,
+     "end": 44.31
+    },
+    {
+     "word": "something",
+     "start": 44.31,
+     "end": 44.63
+    },
+    {
+     "word": "is",
+     "start": 44.63,
+     "end": 44.97
+    },
+    {
+     "word": "off.",
+     "start": 44.97,
+     "end": 45.09
+    }
+   ]
+  },
+  {
+   "id": "twin",
+   "text": "The result is an interactive twin, ready to drop into simulation.",
+   "start": 46.5,
+   "end": 50.95,
+   "words": [
+    {
+     "word": "The",
+     "start": 46.5,
+     "end": 46.7
+    },
+    {
+     "word": "result",
+     "start": 46.7,
+     "end": 47.06
+    },
+    {
+     "word": "is",
+     "start": 47.06,
+     "end": 47.52
+    },
+    {
+     "word": "an",
+     "start": 47.52,
+     "end": 47.78
+    },
+    {
+     "word": "interactive",
+     "start": 47.78,
+     "end": 48.22
+    },
+    {
+     "word": "twin,",
+     "start": 48.22,
+     "end": 48.66
+    },
+    {
+     "word": "ready",
+     "start": 48.66,
+     "end": 49.34
+    },
+    {
+     "word": "to",
+     "start": 49.34,
+     "end": 49.58
+    },
+    {
+     "word": "drop",
+     "start": 49.58,
+     "end": 49.74
+    },
+    {
+     "word": "into",
+     "start": 49.74,
+     "end": 50.02
+    },
+    {
+     "word": "simulation.",
+     "start": 50.02,
+     "end": 50.44
+    }
+   ]
+  },
+  {
+   "id": "close",
+   "text": "Object Scanner. Real objects in. Digital twins out.",
+   "start": 51.75,
+   "end": 55.75,
+   "words": [
+    {
+     "word": "Object",
+     "start": 51.75,
+     "end": 52.17
+    },
+    {
+     "word": "Scanner.",
+     "start": 52.17,
+     "end": 52.53
+    },
+    {
+     "word": "Real",
+     "start": 53.03,
+     "end": 53.19
+    },
+    {
+     "word": "objects",
+     "start": 53.19,
+     "end": 53.51
+    },
+    {
+     "word": "in.",
+     "start": 53.51,
+     "end": 53.89
+    },
+    {
+     "word": "Digital",
+     "start": 54.41,
+     "end": 54.85
+    },
+    {
+     "word": "twins",
+     "start": 54.85,
+     "end": 55.21
+    },
+    {
+     "word": "out.",
+     "start": 55.21,
+     "end": 55.53
+    }
+   ]
+  }
+ ],
+ "duration": 58.95
+}

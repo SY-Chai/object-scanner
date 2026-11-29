@@ -10,12 +10,12 @@ import json
 import math
 import time
 import uuid
+from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import numpy as np
 from hebbian_rua import StationClient
-from PIL import Image, ImageFilter
 from hebbian_rua.client.contract.station_api import (
     ApproachDirection,
     ArmMode,
@@ -31,6 +31,7 @@ from hebbian_rua.client.station_client import (
     Lease,
     WorldPositionMeters,
 )
+from PIL import Image, ImageFilter
 
 from scanner.geometry import (
     camera_pose_from_tool,
@@ -209,6 +210,17 @@ class ScannerRobot:
         self.pokes: list[Poke] = []
         self._at_ready = False
         self._hover: tuple[np.ndarray, GraspOrientation] | None = None
+        # Optional scanner.supervision.FastSupervisor: a fast model that watches the
+        # grasp, turn and put-back moves and stops the arm when the scene is off.
+        self.supervisor = None
+
+    @asynccontextmanager
+    async def _watched(self, phase: str, expectation: str):
+        if self.supervisor is None:
+            yield
+            return
+        async with self.supervisor.watching(phase, expectation):
+            yield
 
     @property
     def arm(self):
@@ -597,11 +609,16 @@ class ScannerRobot:
         reference = (await self.station.camera_jpeg(cameras[0].name)).jpeg if cameras else None
         await self.go_ready()
         await self.moving.set_gripper(1.0)
-        for target, speed, what in ((start, TRAVEL_SPEED, "approach"), (grasp, PUSH_SPEED, "slide in")):
-            result = await self._move(target, orientation, speed)
-            if not result.completed:
-                raise MotionRefused(f"{what} {result.outcome}: {result.detail}")
-        await self.moving.set_gripper(0.0)
+        async with self._watched(
+            "approach",
+            f"The open gripper comes straight down beside {label} and slides in so the "
+            "object ends up between the two fingertips. Nothing else is in the workspace.",
+        ):
+            for target, speed, what in ((start, TRAVEL_SPEED, "approach"), (grasp, PUSH_SPEED, "slide in")):
+                result = await self._move(target, orientation, speed)
+                if not result.completed:
+                    raise MotionRefused(f"{what} {result.outcome}: {result.detail}")
+            await self.moving.set_gripper(0.0)
         state = await self.arm.state()
         if (state.gripper_opening or 0.0) < HELD_MINIMUM_OPENING:
             await self.moving.set_gripper(1.0)
@@ -621,9 +638,14 @@ class ScannerRobot:
                 if not WRIST_ROLL_LIMITS[0] <= roll <= WRIST_ROLL_LIMITS[1]:
                     skipped.append(angle)
                     continue
-                turn = await self.moving.move_to_joints(
-                    [*grasp_joints[:4], roll], max_joint_speed=PUSH_SPEED
-                )
+                async with self._watched(
+                    "contact",
+                    f"{label} stays held between the jaws while the wrist turns it. It "
+                    "does not slip, tip or drop, and nothing else is in the workspace.",
+                ):
+                    turn = await self.moving.move_to_joints(
+                        [*grasp_joints[:4], roll], max_joint_speed=PUSH_SPEED
+                    )
                 if str(turn.outcome) in TRIP_OUTCOMES:
                     await self._recover(f"{turn.outcome}: {turn.detail}")
                     break

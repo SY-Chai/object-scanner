@@ -1,4 +1,4 @@
-"""scanner: scan (Gemini or OpenAI agent), selftest (no LLM), models, twin, view."""
+"""scanner: scan (Gemini or OpenAI agent), selftest (no LLM), calibrate, models, twin, view."""
 
 import argparse
 import asyncio
@@ -83,6 +83,7 @@ async def scan(arguments: argparse.Namespace) -> None:
                 arguments.fovy,
                 run_directory,
                 provider=arguments.provider,
+                loose_object=not arguments.fixed_object,
             )
             try:
                 await agent.run(arguments.task, arguments.max_turns)
@@ -166,6 +167,46 @@ GROUND_TRUTH_OBJECT = """\
 """
 
 
+async def calibrate_camera(arguments: argparse.Namespace) -> None:
+    """Find where a fixed camera is, so the scanner can render models from its viewpoint."""
+    from scanner.calibrate import calibrate
+
+    model_variable, key_variable, key_source = PROVIDER_SETTINGS[arguments.provider]
+    model_name = arguments.model or os.environ.get(model_variable)
+    if not model_name or not os.environ.get(key_variable):
+        raise SystemExit(f"Set {model_variable} and {key_variable} ({key_source}).")
+    print(
+        f"Calibrating {arguments.camera}. Clear the workspace: the gripper visits points "
+        "up to 32 cm out and 20 cm up without returning to the ready pose between them.",
+        flush=True,
+    )
+    async with StationClient() as station:
+        names = await station.camera_names()
+        if arguments.camera not in names:
+            raise SystemExit(f"No camera {arguments.camera!r}; the station has {names}")
+        arm = await station.resolve_arm_name(arguments.arm)
+        async with station.holding_lease(
+            "scanner calibrate", required_cameras=[arguments.camera]
+        ) as lease:
+            robot = ScannerRobot(
+                station, lease, arm, arguments.camera, _run_directory("calibrate"),
+                auto_approve_recovery=arguments.sim,
+            )
+            await robot.ensure_enabled()
+            try:
+                camera = await calibrate(robot, arguments.camera, arguments.provider, model_name)
+            finally:
+                print(f"rehome: {await robot.rehome()}")
+    print(
+        f"{camera.name}: position {np.round(np.asarray(camera.position) * 1000).tolist()} mm, "
+        f"fovy {camera.fovy} deg, rms error {camera.rms_error_pixels} px over "
+        f"{camera.points_used} points"
+    )
+    print(f"Check the overlay: {PROJECT / 'calibration' / camera.name / 'overlay.png'}")
+    if camera.rms_error_pixels > 0.02 * camera.height:
+        print("Warning: the fit is loose; check the overlay and rerun with better lighting.")
+
+
 def models(arguments: argparse.Namespace) -> None:
     if arguments.provider == "openai":
         from openai import OpenAI
@@ -234,6 +275,11 @@ def main() -> None:
     scan_command.add_argument(
         "--model", help="Model ID (default: $GEMINI_MODEL or $OPENAI_MODEL for the provider)."
     )
+    scan_command.add_argument(
+        "--fixed-object", action="store_true",
+        help="The object is taped down: allow sideways pokes and model it without a freejoint "
+        "(default: loose on the table).",
+    )
     scan_command.add_argument("--task", default=DEFAULT_TASK)
     scan_command.add_argument("--max-turns", type=int, default=40)
     scan_command.set_defaults(handler=lambda a: asyncio.run(scan(a)))
@@ -241,6 +287,15 @@ def main() -> None:
     selftest_command = commands.add_parser("selftest", help="Check the pipeline without Gemini.")
     station_options(selftest_command)
     selftest_command.set_defaults(handler=lambda a: asyncio.run(selftest(a)))
+
+    calibrate_command = commands.add_parser(
+        "calibrate", help="Locate a fixed camera (e.g. phone_front) using the arm."
+    )
+    station_options(calibrate_command)
+    provider_option(calibrate_command)
+    calibrate_command.add_argument("--camera", required=True, help="Station camera name.")
+    calibrate_command.add_argument("--model", help="Vision model for finding the fingertips.")
+    calibrate_command.set_defaults(handler=lambda a: asyncio.run(calibrate_camera(a)))
 
     models_command = commands.add_parser("models", help="List models your key can use.")
     provider_option(models_command)

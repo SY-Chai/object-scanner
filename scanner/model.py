@@ -15,6 +15,7 @@ import mujoco
 import numpy as np
 from PIL import Image, ImageDraw
 
+from scanner import parts
 from scanner.robot import POKE_STANDOFF, Poke, View
 
 FRAME_WIDTH = 640
@@ -55,6 +56,23 @@ def load_spec(path: Path) -> mujoco.MjSpec:
     return spec
 
 
+def assemble(source: Path, build: parts.PartsBuild | None, output: Path) -> None:
+    """Expand the agent's MJCF with its Blender parts into a self-contained model file.
+
+    The output sits beside the source so texture paths still resolve; part meshes are
+    referenced by absolute path, so the file also works when merged into another world.
+    """
+    spec = load_spec(source)
+    try:
+        parts.expand(spec, build)
+        text = spec.to_xml()
+    except parts.PartsError as error:
+        raise ModelError(str(error)) from error
+    except Exception as error:  # MuJoCo raises plain ValueError with compiler text
+        raise ModelError(f"MJCF compile error: {error}") from error
+    output.write_text(text)
+
+
 def _add_stage(spec: mujoco.MjSpec) -> None:
     spec.worldbody.add_geom(
         name="scanner_table",
@@ -76,8 +94,15 @@ def _add_cameras(spec: mujoco.MjSpec, views: list[View], fovy: float) -> None:
             name=f"view_{view.id}",
             pos=view.camera_position,
             quat=view.camera_quaternion_wxyz,
-            fovy=fovy,
+            fovy=view.fovy or fovy,  # fixed cameras carry their calibrated field of view
         )
+
+
+def _frame_size(image_path: str) -> tuple[int, int]:
+    """Render size with the real photo's aspect ratio, within the default 640x480 buffer."""
+    width, height = Image.open(image_path).size
+    scale = min(FRAME_WIDTH / width, FRAME_HEIGHT / height)
+    return max(1, round(width * scale)), max(1, round(height * scale))
 
 
 def compile_model(
@@ -132,23 +157,35 @@ def settle(model: mujoco.MjModel, data: mujoco.MjData) -> SettleReport:
 
 
 def render(
-    model: mujoco.MjModel, data: mujoco.MjData, view_ids: list[int]
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    view_ids: list[int],
+    sizes: dict[int, tuple[int, int]] | None = None,
 ) -> dict[int, bytes]:
+    """Render each view at its (width, height), default 640x480."""
     images = {}
-    with mujoco.Renderer(model, FRAME_HEIGHT, FRAME_WIDTH) as renderer:
-        for view_id in view_ids:
-            renderer.update_scene(data, camera=f"view_{view_id}")
-            buffer = io.BytesIO()
-            Image.fromarray(renderer.render()).save(buffer, format="JPEG", quality=85)
-            images[view_id] = buffer.getvalue()
+    sizes = sizes or {}
+    by_size: dict[tuple[int, int], list[int]] = {}
+    for view_id in view_ids:
+        by_size.setdefault(sizes.get(view_id, (FRAME_WIDTH, FRAME_HEIGHT)), []).append(view_id)
+    for (width, height), ids in by_size.items():
+        with mujoco.Renderer(model, height, width) as renderer:
+            for view_id in ids:
+                renderer.update_scene(data, camera=f"view_{view_id}")
+                buffer = io.BytesIO()
+                Image.fromarray(renderer.render()).save(buffer, format="JPEG", quality=85)
+                images[view_id] = buffer.getvalue()
     return images
 
 
 def side_by_side(real: bytes, simulated: bytes, caption: str) -> bytes:
     """Real image left, model render right, labelled, at half resolution each."""
-    left = Image.open(io.BytesIO(real)).convert("RGB").resize((320, 240))
-    right = Image.open(io.BytesIO(simulated)).convert("RGB").resize((320, 240))
-    canvas = Image.new("RGB", (640, 262), (20, 20, 20))
+    left = Image.open(io.BytesIO(real)).convert("RGB")
+    right = Image.open(io.BytesIO(simulated)).convert("RGB")
+    # Keep the photo's aspect ratio (fixed cameras are often 16:9) inside 320x240 panels.
+    left.thumbnail((320, 240))
+    right = right.resize(left.size)
+    canvas = Image.new("RGB", (640, 22 + left.height), (20, 20, 20))
     canvas.paste(left, (0, 22))
     canvas.paste(right, (320, 22))
     draw = ImageDraw.Draw(canvas)
@@ -164,8 +201,10 @@ def compare_views(
 ) -> tuple[SettleReport, dict[int, bytes]]:
     model, data = compile_model(path, views, fovy)
     report = settle(model, data)
-    renders = render(model, data, view_ids)
     by_id = {view.id: view for view in views}
+    renders = render(
+        model, data, view_ids, {view_id: _frame_size(by_id[view_id].image) for view_id in view_ids}
+    )
     composites = {
         view_id: side_by_side(
             Path(by_id[view_id].image).read_bytes(), image, by_id[view_id].label
@@ -200,7 +239,7 @@ def replay_poke(
 
     def snapshot(phase: str) -> None:
         view_id = poke.views[phase]
-        image = render(model, data, [view_id])[view_id]
+        image = render(model, data, [view_id], {view_id: _frame_size(by_id[view_id].image)})[view_id]
         phase_images[phase] = side_by_side(
             Path(by_id[view_id].image).read_bytes(), image, by_id[view_id].label
         )

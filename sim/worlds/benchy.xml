@@ -1,0 +1,102 @@
+<!-- Benchy test world: the 3DBenchy print-test boat (~/Downloads/3DBenchy.stl, CreativeTools,
+     CC BY-ND) as a loose object in front of the arm. Local test use only; don't redistribute
+     the meshes. World frame matches the station: +X forward from the arm base, +Y left, +Z up,
+     tabletop at Z = 0.
+
+     Ground truth for comparing scans:
+       benchy  60 x 31 x 48 mm (length x beam x height), bottom at z = 0, about (250, 0) mm,
+               long axis along world Y (bow toward -Y), white, loose, ~15 g
+
+     Meshes (meshes/benchy/, made from the source STL, which has 225,706 faces; MuJoCo's
+     STL limit is 200,000):
+       benchy_visual.stl    decimated to 60,000 faces; drawn only, no contacts
+       benchy_col_NN.stl    24 convex pieces from CoACD (threshold 0.05), so the hull,
+                            cabin and chimney collide as their shapes instead of one convex blob -->
+<mujoco model="benchy_world">
+  <compiler angle="degree"/>
+  <visual>
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" specular="0 0 0"/>
+    <rgba haze="0.15 0.25 0.35 1"/>
+    <global azimuth="160" elevation="-20"/>
+  </visual>
+
+  <default>
+    <default class="benchy_collision">
+      <!-- Hidden (group 3); density gives the ~15 g of a printed Benchy over the hull volume. -->
+      <geom type="mesh" group="3" rgba="0.3 0.9 0.3 0.4" density="551.3"
+        friction="0.6 0.005 0.0001" condim="4"/>
+    </default>
+  </default>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.3 0.5 0.7" rgb2="0 0 0" width="512" height="3072"/>
+    <texture type="2d" name="floor" builtin="checker" mark="edge" rgb1="0.2 0.3 0.4" rgb2="0.1 0.2 0.3"
+      markrgb="0.8 0.8 0.8" width="300" height="300"/>
+    <material name="floor" texture="floor" texuniform="true" texrepeat="5 5" reflectance="0.2"/>
+    <material name="benchy_white" rgba="0.92 0.92 0.9 1" specular="0.3"/>
+    <!-- Source STL is in millimetres; MuJoCo uses metres. -->
+    <mesh name="benchy_visual" file="meshes/benchy/benchy_visual.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="benchy_col_00" file="meshes/benchy/benchy_col_00.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="benchy_col_01" file="meshes/benchy/benchy_col_01.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="benchy_col_02" file="meshes/benchy/benchy_col_02.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="benchy_col_03" file="meshes/benchy/benchy_col_03.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="benchy_col_04" file="meshes/benchy/benchy_col_04.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="benchy_col_05" file="meshes/benchy/benchy_col_05.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="benchy_col_06" file="meshes/benchy/benchy_col_06.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="benchy_col_07" file="meshes/benchy/benchy_col_07.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="benchy_col_08" file="meshes/benchy/benchy_col_08.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="benchy_col_09" file="meshes/benchy/benchy_col_09.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="benchy_col_10" file="meshes/benchy/benchy_col_10.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="benchy_col_11" file="meshes/benchy/benchy_col_11.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="benchy_col_12" file="meshes/benchy/benchy_col_12.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="benchy_col_13" file="meshes/benchy/benchy_col_13.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="benchy_col_14" file="meshes/benchy/benchy_col_14.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="benchy_col_15" file="meshes/benchy/benchy_col_15.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="benchy_col_16" file="meshes/benchy/benchy_col_16.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="benchy_col_17" file="meshes/benchy/benchy_col_17.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="benchy_col_18" file="meshes/benchy/benchy_col_18.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="benchy_col_19" file="meshes/benchy/benchy_col_19.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="benchy_col_20" file="meshes/benchy/benchy_col_20.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="benchy_col_21" file="meshes/benchy/benchy_col_21.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="benchy_col_22" file="meshes/benchy/benchy_col_22.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="benchy_col_23" file="meshes/benchy/benchy_col_23.stl" scale="0.001 0.001 0.001"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0 0 3.5" dir="0 0 -1" directional="true"/>
+    <geom name="floor" size="0 0 0.05" type="plane" material="floor"/>
+    <!-- Same stand-in for the demo's Raspberry Pi camera as the other worlds. -->
+    <camera name="overview" pos="0.62 0.0 0.14" xyaxes="0 1 0 -0.10 0 0.37" fovy="45"/>
+
+    <!-- Loose on the table, as in the demo. The STL's origin is the centre of its keel. -->
+    <body name="gt_benchy" pos="0.25 0 0" euler="0 0 90">
+      <freejoint name="gt_benchy_free"/>
+      <geom name="gt_benchy_shell" type="mesh" mesh="benchy_visual" material="benchy_white"
+        contype="0" conaffinity="0" mass="0"/>
+      <geom name="gt_benchy_col_00" class="benchy_collision" mesh="benchy_col_00"/>
+      <geom name="gt_benchy_col_01" class="benchy_collision" mesh="benchy_col_01"/>
+      <geom name="gt_benchy_col_02" class="benchy_collision" mesh="benchy_col_02"/>
+      <geom name="gt_benchy_col_03" class="benchy_collision" mesh="benchy_col_03"/>
+      <geom name="gt_benchy_col_04" class="benchy_collision" mesh="benchy_col_04"/>
+      <geom name="gt_benchy_col_05" class="benchy_collision" mesh="benchy_col_05"/>
+      <geom name="gt_benchy_col_06" class="benchy_collision" mesh="benchy_col_06"/>
+      <geom name="gt_benchy_col_07" class="benchy_collision" mesh="benchy_col_07"/>
+      <geom name="gt_benchy_col_08" class="benchy_collision" mesh="benchy_col_08"/>
+      <geom name="gt_benchy_col_09" class="benchy_collision" mesh="benchy_col_09"/>
+      <geom name="gt_benchy_col_10" class="benchy_collision" mesh="benchy_col_10"/>
+      <geom name="gt_benchy_col_11" class="benchy_collision" mesh="benchy_col_11"/>
+      <geom name="gt_benchy_col_12" class="benchy_collision" mesh="benchy_col_12"/>
+      <geom name="gt_benchy_col_13" class="benchy_collision" mesh="benchy_col_13"/>
+      <geom name="gt_benchy_col_14" class="benchy_collision" mesh="benchy_col_14"/>
+      <geom name="gt_benchy_col_15" class="benchy_collision" mesh="benchy_col_15"/>
+      <geom name="gt_benchy_col_16" class="benchy_collision" mesh="benchy_col_16"/>
+      <geom name="gt_benchy_col_17" class="benchy_collision" mesh="benchy_col_17"/>
+      <geom name="gt_benchy_col_18" class="benchy_collision" mesh="benchy_col_18"/>
+      <geom name="gt_benchy_col_19" class="benchy_collision" mesh="benchy_col_19"/>
+      <geom name="gt_benchy_col_20" class="benchy_collision" mesh="benchy_col_20"/>
+      <geom name="gt_benchy_col_21" class="benchy_collision" mesh="benchy_col_21"/>
+      <geom name="gt_benchy_col_22" class="benchy_collision" mesh="benchy_col_22"/>
+      <geom name="gt_benchy_col_23" class="benchy_collision" mesh="benchy_col_23"/>
+    </body>
+  </worldbody>
+</mujoco>

@@ -1,0 +1,61 @@
+<!-- Second ground-truth test world: a round tin with a spring-loaded push button on top.
+     It checks what the lid box does not: a cylinder instead of boxes, a slide joint
+     instead of a hinge, and a coloured band for texture.
+     World frame matches the station: +X forward from the arm base, +Y left, +Z up,
+     tabletop at Z = 0.
+
+     Ground truth for comparing scans:
+       tin     cylinder, radius 35 mm, height 50 mm, centre (250, 0, 25) mm, blue, loose
+       band    yellow ring 12 mm tall around the tin's middle
+       button  red cylinder, radius 14 mm, top 10 mm above the tin lid (z = 60 mm)
+               slides down along -Z up to 8 mm, spring returns it to the top -->
+<mujoco model="button_tin_world">
+  <compiler angle="degree"/>
+  <visual>
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" specular="0 0 0"/>
+    <rgba haze="0.15 0.25 0.35 1"/>
+    <global azimuth="160" elevation="-20"/>
+  </visual>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.3 0.5 0.7" rgb2="0 0 0" width="512" height="3072"/>
+    <texture type="2d" name="floor" builtin="checker" mark="edge" rgb1="0.2 0.3 0.4" rgb2="0.1 0.2 0.3"
+      markrgb="0.8 0.8 0.8" width="300" height="300"/>
+    <material name="floor" texture="floor" texuniform="true" texrepeat="5 5" reflectance="0.2"/>
+    <material name="tin_blue" rgba="0.15 0.35 0.75 1"/>
+    <material name="band_yellow" rgba="0.95 0.8 0.15 1"/>
+    <material name="button_red" rgba="0.85 0.12 0.1 1"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0 0 3.5" dir="0 0 -1" directional="true"/>
+    <geom name="floor" size="0 0 0.05" type="plane" material="floor"/>
+    <!-- Stand-in for the demo's Raspberry Pi camera: in front of the arm, facing back at it.
+         sim/run_world.py serves a world camera named "overview" as the station's
+         sim_overview feed. Its pose is deliberately not given to the scanner, which must
+         find it with `scanner calibrate`. -->
+    <camera name="overview" pos="0.62 0.0 0.14" xyaxes="0 1 0 -0.10 0 0.37" fovy="45"/>
+
+    <!-- Loose on the table, as in the demo: a sideways poke can slide or tip it. -->
+    <body name="gt_tin" pos="0.25 0 0.025">
+      <freejoint name="gt_tin_free"/>
+      <geom name="gt_tin_shell" type="cylinder" size="0.035 0.025" material="tin_blue" mass="0.1"/>
+      <geom name="gt_tin_band" type="cylinder" size="0.0353 0.006" material="band_yellow"
+        contype="0" conaffinity="0" mass="0"/>
+      <!-- Body origin on the tin lid (z = 50 mm). The spring reference sits above the top
+           stop, so the button rests pressed against it at slide = 0. -->
+      <body name="gt_button" pos="0 0 0.025">
+        <joint name="gt_button_slide" type="slide" axis="0 0 1" range="-0.008 0"
+          stiffness="60" springref="0.004" damping="0.5" solreflimit="0.004 1"/>
+        <geom name="gt_button_cap" type="cylinder" pos="0 0 0.002" size="0.014 0.008"
+          material="button_red" mass="0.01"/>
+      </body>
+    </body>
+  </worldbody>
+
+  <!-- WHY: keeps the button from colliding with the tin it slides into, even if the tin is
+       ever welded to the world, where MuJoCo's parent-child filter does not apply. -->
+  <contact>
+    <exclude body1="gt_tin" body2="gt_button"/>
+  </contact>
+</mujoco>

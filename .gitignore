@@ -3,3 +3,9 @@ __pycache__/
 runs/
 .env
 traces/
+recordings/
+calibration/
+.DS_Store
+MUJOCO_LOG.TXT
+# 3DBenchy is CC BY-ND: local test use only, regenerate from the STL (see sim/worlds/benchy.xml)
+sim/worlds/meshes/benchy/

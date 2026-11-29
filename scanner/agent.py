@@ -1,5 +1,6 @@
-"""The agent loop (Gemini or OpenAI): look, poke, write MJCF, compare against reality, repeat."""
+"""The agent loop (Gemini or OpenAI): look, poke, model in Blender + MJCF, compare against reality, repeat."""
 
+import asyncio
 import base64
 import json
 import shutil
@@ -8,9 +9,10 @@ from pathlib import Path
 import numpy as np
 from google import genai
 from google.genai import types
-from PIL import Image
 
+from scanner import fixed_camera
 from scanner import model as mjcf
+from scanner import parts, texture
 from scanner.robot import MotionRefused, ScannerRobot
 
 SYSTEM_PROMPT = """\
@@ -23,12 +25,28 @@ tabletop at Z = 0. The object sits roughly at {target_mm}. capture_view aims the
 at a point; the arm is a small 5-DOF arm, so it views best looking outward from its base
 at camera elevations 35..80 and ~170 mm range. It always looks outward from its base, so
 heading offsets barely change the view. The result reports
-the achieved elevation and aim error. It cannot see the far side of the object; reason
-about it from what you can see and touch. Refused viewpoints are normal: try another.
+the achieved elevation and aim error. Refused viewpoints are normal: try another.
+capture_scene_cameras photographs fixed cameras. A calibrated one (for example a camera
+in front of the arm, facing it) sees the object's far side at any size; its views are
+real views like the wrist's, so include them in write_model compare_view_ids.
+pick_and_show sees every side of objects too tall to orbit: it grips the object from above
+(fingertips at most ~73 mm up, so it holds the top 32 mm), turns it in front of the
+calibrated fixed cameras and puts it back. Measure its centre and width carefully first; a
+grasp off by more than ~10 mm can miss or knock it over. In the held views the arm and
+fingers cover part of the object and it may lean a few degrees in the soft jaws, so trust
+them for which features are on which side more than for exact sizes. If
+put_back_scene_change_percent is above ~2 the object did not go back exactly: re-survey.
+orbit_view also sees the far side and flanks: the gripper points straight down over the object
+and the wrist roll swings the camera around it at ~65 deg elevation, ~150 mm away. Azimuth
+0 = camera beyond the object (+X) looking back at its far face, 90 = its +Y (left) side,
+180 = its near face; roughly -65..-115 (the -Y side) is out of reach. It needs the object's
+top below ~60 mm so the open fingers clear it; the open jaw shows in the lower left of
+those images, and the far face is low in the frame.
 
 WORKFLOW
-1. Survey: capture_view from several elevations (e.g. 85, 60, 35) and small heading offsets
-   (-20..20). Also call capture_scene_cameras for fixed cameras. Estimate dimensions in mm
+1. Survey: capture_view from several elevations (e.g. 85, 60, 35). If the object is
+   under ~60 mm tall, orbit_view at azimuths such as 0, 60, 120, -150 to see its far side
+   and flanks. Also call capture_scene_cameras for fixed cameras. Estimate dimensions in mm
    from multiple views; the camera poses are given so you can triangulate.
 2. Hypothesise parts and joints. Test each hypothesis physically with poke: push lids,
    doors, buttons, flaps; press soft regions. Compare before/pressed/after images:
@@ -36,23 +54,51 @@ WORKFLOW
    - shortfall_mm large with outcome stopped_short -> rigid contact; small shortfall and
      visible dent -> compliant/soft.
    Keep pokes gentle (depth 5-20 mm). Never poke the table directly.
-3. Model: write_model with a complete MJCF file. Then study the REAL | MODEL composites
-   and fix size, position, colour and joint errors. Use crop_texture to texture faces with
-   real image patches. Use replay_poke to check that joints, ranges, stiffness and damping
+{placement_workflow}3. Model: write_model with a Blender script that builds the geometry and an MJCF file that
+   gives it physics. Then study the REAL | MODEL composites and the part sizes it reports,
+   and fix size, shape, position and joint errors. Use replay_poke to check that joints, ranges, stiffness and damping
    reproduce what the real object did. Iterate until renders and replays match closely.
 4. finish with a short report of the parts, joints and remaining uncertainty.
 
-MJCF RULES
+BLENDER RULES (write_model blender_script; geometry)
+- Python run in headless Blender with bpy, bmesh, math, mathutils, Vector, Matrix, Euler
+  already imported. The scene starts empty. Build geometry only: no files, no rendering.
+- WORLD MILLIMETRES: 1 Blender unit = 1 mm, same frame as the tools, table at Z = 0. Model
+  every part where it sits in the photos, at the measured size.
+- One object per rigid part. Anything that moves relative to the rest (lid, door, button,
+  slider) MUST be its own object. Split a rigid part into several objects only to give
+  regions different colours. Object names become part names ([A-Za-z0-9_]).
+- Model the real shape: bpy.ops.mesh.primitive_*_add (cube, cylinder, uv_sphere, cone,
+  torus), then modifiers: BEVEL for rounded edges, BOOLEAN (solver "EXACT") for holes,
+  slots and cavities, SOLIDIFY for thin walls, SCREW for turned (lathe) profiles,
+  ARRAY for repeats; or bmesh for custom profiles. Modifiers are applied on export. Hide
+  boolean cutters with obj.hide_render = True.
+- Make each part a closed solid (watertight): it then gets exact mass and inertia.
+- The result lists every part's bounding box and size in mm: check them against your
+  measurements.
+- Do not UV-unwrap or texture anything: the scanner projects the real photos onto every
+  part automatically. The result reports how much of each part's surface the photos saw.
+
+MJCF RULES (write_model mjcf; physics)
 - A complete <mujoco> file. Use <compiler angle="degree"/>. Metres inside MJCF.
 - Exactly one top-level body named "object", placed in WORLD coordinates (pos on the table).
-  Do not add a floor or lights; the scanner adds them. Do not add a freejoint unless the
-  object really slides on the table.
-- Child bodies + <joint type="hinge|slide" axis=".." range=".." damping=".." stiffness=".."
-  springref=".."/> for articulation. Give geoms realistic mass or density.
+  Do not add a floor or lights; the scanner adds them. {placement_mjcf}
+- Each Blender part appears as <geom type="mesh" mesh="PART_NAME" .../> inside the body it
+  moves with. Do not declare the mesh assets and give these geoms NO pos or quat: the
+  scanner places each part exactly where you modelled it and adds convex collision pieces.
+  Set density (kg/m^3) or mass, and friction on the part geom. Do not set material or
+  rgba on part geoms: their colours come from the photos. Textures are projected from the
+  compare_view_ids views (default: every survey view), so when the object has moved, list
+  only views that show it where it is now.
+- Child bodies + <joint type="hinge|slide" pos=".." axis=".." range=".." damping=".."
+  stiffness=".." springref=".."/> for articulation. Put a child body's origin on its joint
+  (for a hinge, a point on the hinge axis), relative to its parent body, unrotated. The
+  Blender pose of a part is its pose with every joint at its ref (default 0): if you
+  modelled a lid open by 30 degrees, give its hinge ref="30".
+- Rigid geometry comes from Blender, not MJCF primitives. A blender_script is needed
+  only when the geometry changes: write_model without one reuses the last parts.
 - Deformable parts: <flexcomp> (e.g. type="grid" dim="2" for cloth, type="box"/"ellipsoid" with
   dim="3" for soft solids) with <elasticity young=".." poisson=".." damping=".."/>.
-- Textures from crop_texture: <texture name="t" type="2d" file="textures/NAME.png"/>
-  <material name="m" texture="t"/>.
 
 Be efficient: every robot motion takes real time. Explain your reasoning briefly before
 each tool call.
@@ -88,8 +134,63 @@ TOOL_SPECS = [
         ),
     ),
     (
+        "orbit_view",
+        "Look at the object from another side: gripper straight down over it, wrist roll "
+        "sets where the camera sits around it. Only for objects whose top is below ~60 mm. "
+        "Refused azimuths report the reachable range.",
+        _schema(
+            {
+                "center_xy_mm": {
+                    "type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
+                    "description": "Object centre [x, y] in mm.",
+                },
+                "object_top_mm": {
+                    "type": "number",
+                    "description": "Height of the object's highest point, mm (clearance check).",
+                },
+                "azimuth_deg": {
+                    "type": "number",
+                    "description": "Camera position around the object: 0 far side (+X), 90 left "
+                    "(+Y), 180 near side (toward the arm base).",
+                },
+                "label": {"type": "string"},
+            },
+            ["center_xy_mm", "object_top_mm", "azimuth_deg", "label"],
+        ),
+    ),
+    (
+        "pick_and_show",
+        "Grasp the object from above, lift it a few mm, turn it in front of the calibrated "
+        "fixed cameras and put it back. Returns one view per angle per camera. These are "
+        "views of the object in its ORIGINAL place (the scanner undoes the turn), so use them "
+        "in write_model compare_view_ids. Only for loose, light objects (under ~200 g) "
+        "narrower than ~65 mm across the jaws.",
+        _schema(
+            {
+                "center_xy_mm": {
+                    "type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
+                    "description": "Object centre [x, y] in mm, as measured from your views.",
+                },
+                "object_top_mm": {"type": "number", "description": "Height of its top, mm."},
+                "width_mm": {
+                    "type": "number",
+                    "description": "Its width across the line from the arm base (along Y on the "
+                    "centre line), mm: the jaws close across this.",
+                },
+                "angles_deg": {
+                    "type": "array", "items": {"type": "number"},
+                    "description": "Turns to photograph, counterclockwise seen from above. "
+                    "Default [0, 90, 180, 240]; the wrist allows about 0..250.",
+                },
+            },
+            ["center_xy_mm", "object_top_mm", "width_mm"],
+        ),
+    ),
+    (
         "capture_scene_cameras",
-        "Photos from every fixed (non-wrist) camera, e.g. an overhead phone. No arm motion.",
+        "Photos from every fixed (non-wrist) camera, e.g. a camera facing the arm. No arm "
+        "motion. Calibrated cameras become views with known poses, so write_model can render "
+        "the model from them; call it again after the object or a part moves.",
         _schema({}, []),
     ),
     (
@@ -108,30 +209,21 @@ TOOL_SPECS = [
         ),
     ),
     (
-        "crop_texture",
-        "Save a rectangle of a captured view as a PNG texture for the MJCF model.",
-        _schema(
-            {
-                "view_id": {"type": "integer"},
-                "box": {
-                    "type": "array",
-                    "items": {"type": "number"},
-                    "minItems": 4,
-                    "maxItems": 4,
-                    "description": "[left, top, right, bottom] as fractions 0..1 of the image.",
-                },
-                "name": {"type": "string", "description": "Letters, digits, underscores."},
-            },
-            ["view_id", "box", "name"],
-        ),
-    ),
-    (
         "write_model",
-        "Save and compile an MJCF model of the object, settle it under gravity and render "
-        "it from captured viewpoints beside the real images.",
+        "Build the object's part meshes in Blender (when blender_script is given), compile "
+        "the MJCF that uses them, settle it under gravity and render it from captured "
+        "viewpoints beside the real images. Reports each part's size in mm.",
         _schema(
             {
-                "mjcf": {"type": "string", "description": "Complete <mujoco> XML."},
+                "blender_script": {
+                    "type": "string",
+                    "description": "bpy script that models the parts in world millimetres. "
+                    "Omit to reuse the parts from the last script.",
+                },
+                "mjcf": {
+                    "type": "string",
+                    "description": "Complete <mujoco> XML using the parts as mesh geoms.",
+                },
                 "compare_view_ids": {
                     "type": "array",
                     "items": {"type": "integer"},
@@ -154,9 +246,31 @@ TOOL_SPECS = [
     ),
 ]
 
+PLACEMENT = {
+    # loose object: (workflow note, MJCF rule)
+    True: (
+        """   The object is LOOSE on the table, not fixed: a poke can slide or tip it.
+   - Press DOWN on top surfaces (direction close to [0,0,-1]); downward pressure pins it to
+     the table. Sideways pushes slide it: avoid them unless nothing else tests a joint,
+     and then push low and shallow (<= 8 mm).
+   - Every poke reports scene_change_percent (before vs after photo, same camera pose).
+     Near 0: everything returned. Large (> ~3): something moved. Look at the images: a
+     part that stayed displaced is a joint finding; if the whole object shifted, the
+     earlier views no longer show it where it is now. Re-survey with a few views and only
+     use views captured after the move in write_model compare_view_ids.
+""",
+        "The object is loose, so give the \"object\" body a <freejoint/> and "
+        "realistic masses: settle then checks that it rests stably on the table.",
+    ),
+    False: (
+        "   The object is fixed to the table: do not use pick_and_show.\n",
+        "The object is fixed to the table: do not add a freejoint.",
+    ),
+}
 KEEP_IMAGE_MESSAGES = 5
 PROVIDERS = ("gemini", "openai")
 NUDGE = "Continue with a tool call, or call finish."
+LONG_ARGUMENTS = {"mjcf", "blender_script"}  # saved in the run's model directory instead
 
 
 class ScannerAgent:
@@ -168,21 +282,31 @@ class ScannerAgent:
         fovy: float,
         run_directory: Path,
         provider: str = "gemini",
+        loose_object: bool = True,
     ) -> None:
         if provider not in PROVIDERS:
             raise ValueError(f"provider must be one of {PROVIDERS}")
         self.robot = robot
         self.model_name = model_name
         self.provider = provider
+        self.loose_object = loose_object
         self.target_mm = target_mm
         self.fovy = fovy
         self.run_directory = run_directory
         self.model_directory = run_directory / "model"
-        (self.model_directory / "textures").mkdir(parents=True, exist_ok=True)
+        self.model_directory.mkdir(parents=True, exist_ok=True)
         self.model_path: Path | None = None
         self.model_versions = 0
+        self.parts: parts.PartsBuild | None = None
+        self.parts_builds = 0
         self.report: str | None = None
         self.log = (run_directory / "transcript.md").open("a")
+
+    def _instructions(self) -> str:
+        workflow, mjcf_rule = PLACEMENT[self.loose_object]
+        return SYSTEM_PROMPT.format(
+            target_mm=self.target_mm, placement_workflow=workflow, placement_mjcf=mjcf_rule
+        )
 
     # ----- tools -------------------------------------------------------------------
     async def capture_view(self, target_mm, elevation_deg, label, heading_offset_deg=0.0, distance_mm=170.0):
@@ -195,17 +319,55 @@ class ScannerAgent:
         )
         return view.summary() | {"aim": view.request}, [(f"view {view.id}: {label}", Path(view.image).read_bytes())]
 
+    async def orbit_view(self, center_xy_mm, object_top_mm, azimuth_deg, label):
+        view = await self.robot.orbit_view(
+            np.asarray(center_xy_mm, dtype=float)[:2] / 1000,
+            float(object_top_mm) / 1000,
+            float(azimuth_deg),
+            label,
+        )
+        return view.summary() | {"orbit": view.request}, [(f"view {view.id}: {label}", Path(view.image).read_bytes())]
+
+    async def pick_and_show(self, center_xy_mm, object_top_mm, width_mm, angles_deg=None):
+        cameras = [
+            camera
+            for name in await self.robot.station.camera_names()
+            if name != self.robot.wrist_camera and (camera := fixed_camera.load(name))
+        ]
+        if not cameras:
+            return {
+                "error": "no calibrated fixed camera; the operator must run "
+                "`scanner calibrate --camera NAME` first. Use orbit_view or capture_view."
+            }, []
+        views, report = await self.robot.pick_and_show(
+            np.asarray(center_xy_mm, dtype=float)[:2] / 1000,
+            float(object_top_mm) / 1000,
+            float(width_mm) / 1000,
+            [float(angle) for angle in (angles_deg or [0, 90, 180, 240])],
+            cameras,
+            "held",
+        )
+        images = [(f"view {view.id}: {view.label}", Path(view.image).read_bytes()) for view in views]
+        return report | {"view_summaries": [view.summary() for view in views]}, images
+
     async def capture_scene_cameras(self):
         names = [
             name
             for name in await self.robot.station.camera_names()
             if name != self.robot.wrist_camera
         ]
-        images = []
+        images, calibrated, uncalibrated = [], [], []
         for name in names:
-            frame = await self.robot.station.camera_jpeg(name)
-            images.append((f"fixed camera {name}", frame.jpeg))
-        return {"cameras": names}, images
+            camera = fixed_camera.load(name)
+            if camera is None:
+                frame = await self.robot.station.camera_jpeg(name)
+                images.append((f"fixed camera {name} (uncalibrated)", frame.jpeg))
+                uncalibrated.append(name)
+                continue
+            view = await self.robot.capture_fixed(camera, f"fixed {name}")
+            images.append((f"view {view.id}: fixed {name}", Path(view.image).read_bytes()))
+            calibrated.append(view.summary())
+        return {"calibrated_views": calibrated, "uncalibrated_cameras": uncalibrated}, images
 
     async def poke(self, contact_mm, direction, depth_mm, label):
         depth = min(max(float(depth_mm), 3.0), 30.0) / 1000
@@ -222,37 +384,46 @@ class ScannerAgent:
         ]
         return poke.summary(), images
 
-    async def crop_texture(self, view_id, box, name):
-        view = self.robot.views[int(view_id)]
-        safe = "".join(c for c in name if c.isalnum() or c == "_") or "texture"
-        image = Image.open(view.image)
-        left, top, right, bottom = (float(value) for value in box)
-        width, height = image.size
-        crop = image.crop(
-            (int(left * width), int(top * height), int(right * width), int(bottom * height))
-        )
-        path = self.model_directory / "textures" / f"{safe}.png"
-        crop.save(path)
-        return {"file": f"textures/{safe}.png", "pixels": list(crop.size)}, [
-            (f"texture {safe}", path.read_bytes())
-        ]
-
-    async def write_model(self, mjcf_text, compare_view_ids=None):
+    async def write_model(self, mjcf_text, compare_view_ids=None, blender_script=None):
+        if blender_script:
+            self.parts_builds += 1
+            try:
+                self.parts = await asyncio.to_thread(
+                    parts.build,
+                    blender_script,
+                    self.model_directory / "parts" / f"build{self.parts_builds}",
+                    self.model_directory / "parts" / "collision_cache",
+                )
+            except parts.PartsError as error:
+                return {"blender_error": str(error)[-2000:]}, []
         self.model_versions += 1
+        source_path = self.model_directory / f"object_v{self.model_versions}_source.xml"
+        source_path.write_text(mjcf_text)
         version_path = self.model_directory / f"object_v{self.model_versions}.xml"
-        version_path.write_text(mjcf_text)
         survey = [view.id for view in self.robot.views if ":" not in view.label]
         view_ids = [int(v) for v in compare_view_ids] if compare_view_ids else survey[-4:]
+        by_id = {view.id: view for view in self.robot.views}
+        texture_views = [by_id[v] for v in (view_ids if compare_view_ids else survey)]
+        parts_summary = self.parts.summary() if self.parts else {}
         try:
+            mjcf.assemble(source_path, self.parts, version_path)
+            if self.parts:
+                textures = await asyncio.to_thread(
+                    texture.bake, version_path, self.parts, texture_views, self.fovy,
+                    self.model_directory / "textures" / f"v{self.model_versions}",
+                )
+                texture.apply(version_path, textures)
+                for name, textured in textures.items():
+                    parts_summary["parts"][name] |= textured.summary()
             report, composites = mjcf.compare_views(
                 version_path, self.robot.views, view_ids, self.fovy
             )
         except mjcf.ModelError as error:
-            return {"version": self.model_versions, "error": str(error)}, []
+            return {"version": self.model_versions, "error": str(error), **parts_summary}, []
         latest = self.model_directory / "object.xml"
         shutil.copyfile(version_path, latest)
         self.model_path = latest
-        return {"version": self.model_versions, **report.summary()}, [
+        return {"version": self.model_versions, **report.summary(), **parts_summary}, [
             (f"REAL | MODEL view {view_id}", image) for view_id, image in composites.items()
         ]
 
@@ -319,7 +490,10 @@ class ScannerAgent:
         """Run each (call_id, name, arguments) and log it; provider-neutral."""
         executed = []
         for call_id, name, arguments in calls:
-            shown = {k: (v if k != "mjcf" else f"<{len(v)} chars>") for k, v in arguments.items()}
+            shown = {
+                k: (f"<{len(v)} chars>" if k in LONG_ARGUMENTS else v)
+                for k, v in arguments.items()
+            }
             self._write_log(f"[turn {turn}] -> {name} {json.dumps(shown)}")
             result, images = await self._dispatch(name, arguments)
             self._write_log(f"[turn {turn}] <- {json.dumps(result)[:600]}")
@@ -337,7 +511,7 @@ class ScannerAgent:
 
     async def _run_gemini(self, task: str, max_turns: int) -> str | None:
         config = types.GenerateContentConfig(
-            system_instruction=SYSTEM_PROMPT.format(target_mm=self.target_mm),
+            system_instruction=self._instructions(),
             tools=self._declarations(),
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         )
@@ -416,7 +590,7 @@ class ScannerAgent:
                 # truncation="auto" drops the oldest turns if the context fills up.
                 response = await client.responses.create(
                     model=self.model_name,
-                    instructions=SYSTEM_PROMPT.format(target_mm=self.target_mm),
+                    instructions=self._instructions(),
                     tools=tools,
                     input=pending,
                     store=True,

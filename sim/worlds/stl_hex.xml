@@ -1,0 +1,43 @@
+<!-- STL test world: a hexagonal prism loaded from meshes/hex_prism.stl, to check that a
+     custom mesh object works in the fixture. Swap in your own STL by changing the <mesh> file.
+     World frame matches the station: +X forward from the arm base, +Y left, +Z up,
+     tabletop at Z = 0.
+
+     Ground truth for comparing scans:
+       hex     hexagonal prism, 40 mm across corners (34.6 mm across flats), 30 mm tall,
+               centre (250, 0, 15) mm, orange, loose; STL authored in millimetres
+
+     Collision uses the mesh's convex hull, so this convex prism collides exactly. A concave
+     STL needs splitting into convex parts (one geom each) to collide like its shape. -->
+<mujoco model="stl_hex_world">
+  <compiler angle="degree"/>
+  <visual>
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" specular="0 0 0"/>
+    <rgba haze="0.15 0.25 0.35 1"/>
+    <global azimuth="160" elevation="-20"/>
+  </visual>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.3 0.5 0.7" rgb2="0 0 0" width="512" height="3072"/>
+    <texture type="2d" name="floor" builtin="checker" mark="edge" rgb1="0.2 0.3 0.4" rgb2="0.1 0.2 0.3"
+      markrgb="0.8 0.8 0.8" width="300" height="300"/>
+    <material name="floor" texture="floor" texuniform="true" texrepeat="5 5" reflectance="0.2"/>
+    <material name="hex_orange" rgba="0.95 0.55 0.1 1"/>
+    <!-- STL units are millimetres; MuJoCo uses metres. -->
+    <mesh name="hex_prism" file="meshes/hex_prism.stl" scale="0.001 0.001 0.001"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0 0 3.5" dir="0 0 -1" directional="true"/>
+    <geom name="floor" size="0 0 0.05" type="plane" material="floor"/>
+    <!-- Same stand-in for the demo's Raspberry Pi camera as the other worlds. -->
+    <camera name="overview" pos="0.62 0.0 0.14" xyaxes="0 1 0 -0.10 0 0.37" fovy="45"/>
+
+    <!-- Loose on the table, as in the demo. The STL's origin is its bottom face centre. -->
+    <body name="gt_hex" pos="0.25 0 0">
+      <freejoint name="gt_hex_free"/>
+      <geom name="gt_hex_shell" type="mesh" mesh="hex_prism" material="hex_orange" mass="0.05"
+        friction="1 0.005 0.0001" condim="4"/>
+    </body>
+  </worldbody>
+</mujoco>

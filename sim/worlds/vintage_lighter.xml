@@ -1,0 +1,165 @@
+<!-- Vintage lighter test world: a flip-top petrol lighter fixed upright in front of the arm.
+     Model: "Vintage Lighter" by Slinc, Poly Haven (polyhaven.com/a/vintage_lighter), CC0.
+     World frame matches the station: +X forward from the arm base, +Y left, +Z up, tabletop at Z = 0.
+
+     Ground truth for comparing scans (fixed to the table: scan with fixed-object mode):
+       body         39 (Y) x 14 (X) x 53 mm tall incl. the chimney, centred at (250, 0) mm, ~45 g
+       lid          hinged on the body's +Y top edge, axis +X through (250, 19.8, 34.9) mm;
+                    modelled open (joint 0, resting on its stop), closes at +128 deg; a weak
+                    spring returns it open
+       flint wheel  10 mm knurled wheel, axle +X through (250, -11.3, 45.1) mm, turns freely
+                    with friction
+     Meshes (meshes/vintage_lighter/): each part in WORLD metres (so every geom sits at minus its
+     body's position), the 1k diffuse texture, and CoACD convex pieces for body and lid
+     (hidden, group 3). The flint wheel collides as its convex hull. -->
+<mujoco model="vintage_lighter_world">
+  <compiler angle="degree"/>
+  <visual>
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" specular="0 0 0"/>
+    <rgba haze="0.15 0.25 0.35 1"/>
+    <global azimuth="160" elevation="-20"/>
+  </visual>
+
+  <default>
+    <default class="lighter_visual">
+      <geom type="mesh" material="lighter" contype="0" conaffinity="0"/>
+    </default>
+    <default class="lighter_collision">
+      <geom type="mesh" group="3" rgba="0.3 0.9 0.3 0.4" density="0" friction="0.5 0.005 0.0001"/>
+    </default>
+  </default>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.3 0.5 0.7" rgb2="0 0 0" width="512" height="3072"/>
+    <texture type="2d" name="floor" builtin="checker" mark="edge" rgb1="0.2 0.3 0.4" rgb2="0.1 0.2 0.3"
+      markrgb="0.8 0.8 0.8" width="300" height="300"/>
+    <material name="floor" texture="floor" texuniform="true" texrepeat="5 5" reflectance="0.2"/>
+    <texture type="2d" name="lighter" file="meshes/vintage_lighter/vintage_lighter_diff.png"/>
+    <material name="lighter" texture="lighter" specular="0.6" shininess="0.6"/>
+    <mesh name="body" file="meshes/vintage_lighter/body.obj"/>
+    <mesh name="lid" file="meshes/vintage_lighter/lid.obj"/>
+    <mesh name="flint_wheel" file="meshes/vintage_lighter/flint_wheel.obj"/>
+    <mesh name="body_col_00" file="meshes/vintage_lighter/body_col_00.stl"/>
+    <mesh name="body_col_01" file="meshes/vintage_lighter/body_col_01.stl"/>
+    <mesh name="body_col_02" file="meshes/vintage_lighter/body_col_02.stl"/>
+    <mesh name="body_col_03" file="meshes/vintage_lighter/body_col_03.stl"/>
+    <mesh name="body_col_04" file="meshes/vintage_lighter/body_col_04.stl"/>
+    <mesh name="body_col_05" file="meshes/vintage_lighter/body_col_05.stl"/>
+    <mesh name="body_col_06" file="meshes/vintage_lighter/body_col_06.stl"/>
+    <mesh name="body_col_07" file="meshes/vintage_lighter/body_col_07.stl"/>
+    <mesh name="body_col_08" file="meshes/vintage_lighter/body_col_08.stl"/>
+    <mesh name="body_col_09" file="meshes/vintage_lighter/body_col_09.stl"/>
+    <mesh name="body_col_10" file="meshes/vintage_lighter/body_col_10.stl"/>
+    <mesh name="body_col_11" file="meshes/vintage_lighter/body_col_11.stl"/>
+    <mesh name="body_col_12" file="meshes/vintage_lighter/body_col_12.stl"/>
+    <mesh name="body_col_13" file="meshes/vintage_lighter/body_col_13.stl"/>
+    <mesh name="body_col_14" file="meshes/vintage_lighter/body_col_14.stl"/>
+    <mesh name="body_col_15" file="meshes/vintage_lighter/body_col_15.stl"/>
+    <mesh name="body_col_16" file="meshes/vintage_lighter/body_col_16.stl"/>
+    <mesh name="body_col_17" file="meshes/vintage_lighter/body_col_17.stl"/>
+    <mesh name="body_col_18" file="meshes/vintage_lighter/body_col_18.stl"/>
+    <mesh name="body_col_19" file="meshes/vintage_lighter/body_col_19.stl"/>
+    <mesh name="body_col_20" file="meshes/vintage_lighter/body_col_20.stl"/>
+    <mesh name="body_col_21" file="meshes/vintage_lighter/body_col_21.stl"/>
+    <mesh name="body_col_22" file="meshes/vintage_lighter/body_col_22.stl"/>
+    <mesh name="body_col_23" file="meshes/vintage_lighter/body_col_23.stl"/>
+    <mesh name="lid_col_00" file="meshes/vintage_lighter/lid_col_00.stl"/>
+    <mesh name="lid_col_01" file="meshes/vintage_lighter/lid_col_01.stl"/>
+    <mesh name="lid_col_02" file="meshes/vintage_lighter/lid_col_02.stl"/>
+    <mesh name="lid_col_03" file="meshes/vintage_lighter/lid_col_03.stl"/>
+    <mesh name="lid_col_04" file="meshes/vintage_lighter/lid_col_04.stl"/>
+    <mesh name="lid_col_05" file="meshes/vintage_lighter/lid_col_05.stl"/>
+    <mesh name="lid_col_06" file="meshes/vintage_lighter/lid_col_06.stl"/>
+    <mesh name="lid_col_07" file="meshes/vintage_lighter/lid_col_07.stl"/>
+    <mesh name="lid_col_08" file="meshes/vintage_lighter/lid_col_08.stl"/>
+    <mesh name="lid_col_09" file="meshes/vintage_lighter/lid_col_09.stl"/>
+    <mesh name="lid_col_10" file="meshes/vintage_lighter/lid_col_10.stl"/>
+    <mesh name="lid_col_11" file="meshes/vintage_lighter/lid_col_11.stl"/>
+    <mesh name="lid_col_12" file="meshes/vintage_lighter/lid_col_12.stl"/>
+    <mesh name="lid_col_13" file="meshes/vintage_lighter/lid_col_13.stl"/>
+    <mesh name="lid_col_14" file="meshes/vintage_lighter/lid_col_14.stl"/>
+    <mesh name="lid_col_15" file="meshes/vintage_lighter/lid_col_15.stl"/>
+    <mesh name="lid_col_16" file="meshes/vintage_lighter/lid_col_16.stl"/>
+    <mesh name="lid_col_17" file="meshes/vintage_lighter/lid_col_17.stl"/>
+    <mesh name="lid_col_18" file="meshes/vintage_lighter/lid_col_18.stl"/>
+    <mesh name="lid_col_19" file="meshes/vintage_lighter/lid_col_19.stl"/>
+    <mesh name="lid_col_20" file="meshes/vintage_lighter/lid_col_20.stl"/>
+    <mesh name="lid_col_21" file="meshes/vintage_lighter/lid_col_21.stl"/>
+    <mesh name="lid_col_22" file="meshes/vintage_lighter/lid_col_22.stl"/>
+    <mesh name="lid_col_23" file="meshes/vintage_lighter/lid_col_23.stl"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0 0 3.5" dir="0 0 -1" directional="true"/>
+    <geom name="floor" size="0 0 0.05" type="plane" material="floor"/>
+
+    <body name="gt_lighter">
+      <geom name="gt_body" class="lighter_visual" mesh="body" mass="0.045"/>
+      <geom class="lighter_collision" mesh="body_col_00"/>
+      <geom class="lighter_collision" mesh="body_col_01"/>
+      <geom class="lighter_collision" mesh="body_col_02"/>
+      <geom class="lighter_collision" mesh="body_col_03"/>
+      <geom class="lighter_collision" mesh="body_col_04"/>
+      <geom class="lighter_collision" mesh="body_col_05"/>
+      <geom class="lighter_collision" mesh="body_col_06"/>
+      <geom class="lighter_collision" mesh="body_col_07"/>
+      <geom class="lighter_collision" mesh="body_col_08"/>
+      <geom class="lighter_collision" mesh="body_col_09"/>
+      <geom class="lighter_collision" mesh="body_col_10"/>
+      <geom class="lighter_collision" mesh="body_col_11"/>
+      <geom class="lighter_collision" mesh="body_col_12"/>
+      <geom class="lighter_collision" mesh="body_col_13"/>
+      <geom class="lighter_collision" mesh="body_col_14"/>
+      <geom class="lighter_collision" mesh="body_col_15"/>
+      <geom class="lighter_collision" mesh="body_col_16"/>
+      <geom class="lighter_collision" mesh="body_col_17"/>
+      <geom class="lighter_collision" mesh="body_col_18"/>
+      <geom class="lighter_collision" mesh="body_col_19"/>
+      <geom class="lighter_collision" mesh="body_col_20"/>
+      <geom class="lighter_collision" mesh="body_col_21"/>
+      <geom class="lighter_collision" mesh="body_col_22"/>
+      <geom class="lighter_collision" mesh="body_col_23"/>
+      <body name="gt_lid" pos="0.25 0.01982 0.03493">
+        <joint name="gt_lid_hinge" type="hinge" axis="1 0 0" range="0 128"
+          stiffness="0.004" springref="0" damping="0.0005"/>
+        <geom name="gt_lid" class="lighter_visual" mesh="lid" pos="-0.25 -0.01982 -0.03493" mass="0.010"/>
+        <geom class="lighter_collision" mesh="lid_col_00" pos="-0.25 -0.01982 -0.03493"/>
+        <geom class="lighter_collision" mesh="lid_col_01" pos="-0.25 -0.01982 -0.03493"/>
+        <geom class="lighter_collision" mesh="lid_col_02" pos="-0.25 -0.01982 -0.03493"/>
+        <geom class="lighter_collision" mesh="lid_col_03" pos="-0.25 -0.01982 -0.03493"/>
+        <geom class="lighter_collision" mesh="lid_col_04" pos="-0.25 -0.01982 -0.03493"/>
+        <geom class="lighter_collision" mesh="lid_col_05" pos="-0.25 -0.01982 -0.03493"/>
+        <geom class="lighter_collision" mesh="lid_col_06" pos="-0.25 -0.01982 -0.03493"/>
+        <geom class="lighter_collision" mesh="lid_col_07" pos="-0.25 -0.01982 -0.03493"/>
+        <geom class="lighter_collision" mesh="lid_col_08" pos="-0.25 -0.01982 -0.03493"/>
+        <geom class="lighter_collision" mesh="lid_col_09" pos="-0.25 -0.01982 -0.03493"/>
+        <geom class="lighter_collision" mesh="lid_col_10" pos="-0.25 -0.01982 -0.03493"/>
+        <geom class="lighter_collision" mesh="lid_col_11" pos="-0.25 -0.01982 -0.03493"/>
+        <geom class="lighter_collision" mesh="lid_col_12" pos="-0.25 -0.01982 -0.03493"/>
+        <geom class="lighter_collision" mesh="lid_col_13" pos="-0.25 -0.01982 -0.03493"/>
+        <geom class="lighter_collision" mesh="lid_col_14" pos="-0.25 -0.01982 -0.03493"/>
+        <geom class="lighter_collision" mesh="lid_col_15" pos="-0.25 -0.01982 -0.03493"/>
+        <geom class="lighter_collision" mesh="lid_col_16" pos="-0.25 -0.01982 -0.03493"/>
+        <geom class="lighter_collision" mesh="lid_col_17" pos="-0.25 -0.01982 -0.03493"/>
+        <geom class="lighter_collision" mesh="lid_col_18" pos="-0.25 -0.01982 -0.03493"/>
+        <geom class="lighter_collision" mesh="lid_col_19" pos="-0.25 -0.01982 -0.03493"/>
+        <geom class="lighter_collision" mesh="lid_col_20" pos="-0.25 -0.01982 -0.03493"/>
+        <geom class="lighter_collision" mesh="lid_col_21" pos="-0.25 -0.01982 -0.03493"/>
+        <geom class="lighter_collision" mesh="lid_col_22" pos="-0.25 -0.01982 -0.03493"/>
+        <geom class="lighter_collision" mesh="lid_col_23" pos="-0.25 -0.01982 -0.03493"/>
+      </body>
+      <body name="gt_flint_wheel" pos="0.25 -0.01132 0.04509">
+        <joint name="gt_flint_axle" type="hinge" axis="1 0 0" damping="0.00005" frictionloss="0.0002"/>
+        <geom name="gt_flint_wheel" class="lighter_visual" mesh="flint_wheel" pos="-0.25 0.01132 -0.04509" mass="0.002"/>
+        <geom class="lighter_collision" mesh="flint_wheel" pos="-0.25 0.01132 -0.04509"/>
+      </body>
+    </body>
+  </worldbody>
+
+  <!-- The body is welded to the world, so MuJoCo's parent-child filter does not apply: the
+       joints already model these contacts at the hinge and axle. -->
+  <contact>
+    <exclude body1="gt_lighter" body2="gt_lid"/>
+    <exclude body1="gt_lighter" body2="gt_flint_wheel"/>
+  </contact>
+</mujoco>

@@ -14,8 +14,10 @@ from PIL import Image
 import io
 
 FINGERTIP_PROMPT = (
-    "This photo shows a small robot arm. Point to the tip of its gripper: the point midway "
-    "between the ends of its two jaws (fingers). Answer only with JSON: "
+    "This photo shows a small robot arm with a white 3D-printed gripper: two ribbed, "
+    "wedge-shaped fingers that are closed together and taper to one point. Point to that "
+    "tip, the very end of the closed fingers farthest from the arm's wrist, not the "
+    "wrist, the base or a shadow. Answer only with JSON: "
     '{"point": [y, x]} with y and x normalized to 0-1000 (0,0 is the top-left corner), '
     'or {"point": null} if the gripper tip is not visible or is hidden.'
 )
@@ -64,6 +66,8 @@ async def locate(
                             "type": "input_image",
                             "image_url": "data:image/jpeg;base64,"
                             + base64.standard_b64encode(jpeg).decode("ascii"),
+                            # WHY: Pointing needs the full-resolution image.
+                            "detail": "high",
                         },
                     ],
                 }

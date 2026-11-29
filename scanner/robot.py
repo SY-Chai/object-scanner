@@ -96,11 +96,41 @@ SLIDE_IN = 0.07
 # far, then jams into the table and tips over when lowered. Barely lifting it keeps it
 # upright and lets it turn with the table still steadying it.
 LIFTS = (0.004, 0.002)
+# A soft object held by one narrow part (a plush's limb or head) hangs from it: lift it
+# clear of the mat so the rest does not drag while the wrist turns, and let it stop swaying.
+PART_LIFTS = (0.07, 0.05, 0.035, 0.02)
+PART_SETTLE_SECONDS = 2.0
 MINIMUM_GRIP_HEIGHT = 0.012
 HELD_MINIMUM_OPENING = 0.03  # gripper opening after closing; below this it missed
 WRIST_ROLL_LIMITS = (-2.69, 2.79)  # radians, with a little margin inside the joint range
 SHOW_SETTLE_SECONDS = 0.8
 RELEASE_EXTRA_OPENING = 0.25  # open this much past the held opening to let go
+# Underside view: tool heights and distances from the base (metres) to try, with the
+# fingers pointing at the fixed camera so it sees the face that rested on the table.
+UNDERSIDE_HEIGHTS = (0.14, 0.11, 0.17)
+# Side grasp, for objects too tall to grip from above: fingers horizontal, pointing away
+# from the base, jaws closing sideways, at about half the object's height. Turning the wrist
+# would only spin the object about the line to a camera in front of the arm, so instead the
+# held object is tipped so each unseen face (bottom, flanks, back) points at the camera.
+SIDE_GRIP_FRACTION = 0.55
+PAN_AXIS_XY = np.array([0.0388, 0.0])  # shoulder_pan axis; approaches lie in planes through it
+SIDE_HEIGHT_STEPS = (0.0, 0.01, -0.01, 0.02, -0.02, 0.03, -0.03)
+SIDE_LIFTS = (0.04, 0.03, 0.02)
+SIDE_FINGER_INSET = 0.005  # keep the palm this far off the near face
+SIDE_FACE_MAX_DEGREES = 55.0
+PRESENT_REACHES = (0.18, 0.22, 0.26)
+PRESENT_HEIGHTS = (0.12, 0.15, 0.18, 0.21)
+PRESENT_ELEVATIONS_DEG = (-60, -30, 0, 30, 60)
+PRESENT_HEADINGS_DEG = (-90, -45, 0, 45, 90)
+UNDERSIDE_REACHES = (0.22, 0.26, 0.18)
+
+
+RETRY_PAUSE_SECONDS = 1.0
+
+
+def _suspect_temperature_reading(result) -> bool:
+    detail = str(result.detail or "")
+    return "over temperature" in detail and "corrupted bus read" in detail
 
 
 class MotionRefused(Exception):
@@ -213,6 +243,10 @@ class ScannerRobot:
         # Optional scanner.supervision.FastSupervisor: a fast model that watches the
         # grasp, turn and put-back moves and stops the arm when the scene is off.
         self.supervisor = None
+        # Free manipulation: set while the jaws hold the object after grip(). The object
+        # moves rigidly with the tool, so fixed-camera photos become views of it in its
+        # original place (see capture_fixed).
+        self.held: dict | None = None
 
     @asynccontextmanager
     async def _watched(self, phase: str, expectation: str):
@@ -282,8 +316,28 @@ class ScannerRobot:
         return view
 
     async def capture_fixed(self, camera, label: str) -> View:
-        """A photo from a calibrated fixed camera, recorded as a view with its known pose."""
+        """A photo from a calibrated fixed camera, recorded as a view with its known pose.
+        While the object is held, the camera pose is mapped back by the object's motion."""
         state = await self.arm.state()
+        if self.held is not None and state.tool is not None:
+            await asyncio.sleep(SHOW_SETTLE_SECONDS)
+            state = await self.arm.state()
+            frame = await self.station.camera_jpeg(camera.name)
+            rotation = (
+                quaternion_to_matrix(xyzw_to_wxyz(state.tool.quaternion)) @ self.held["rotation"].T
+            )
+            translation = np.asarray(state.tool.position) - rotation @ self.held["position"]
+            camera_rotation = quaternion_to_matrix(np.asarray(camera.quaternion_wxyz))
+            return self._record_view(
+                frame.jpeg,
+                f"{label} held",
+                position=rotation.T @ (np.asarray(camera.position) - translation),
+                quaternion=matrix_to_quaternion(rotation.T @ camera_rotation),
+                state=state,
+                request={"held": True, "calibration_rms_px": camera.rms_error_pixels},
+                camera=camera.name,
+                fovy=camera.fovy,
+            )
         frame = await self.station.camera_jpeg(camera.name)
         view_id = len(self.views)
         path = self.run_directory / "views" / f"{view_id:03d}.jpg"
@@ -305,6 +359,95 @@ class ScannerRobot:
         self.views.append(view)
         self._save_index()
         return view
+
+    # ---- Free manipulation: moves the agent composes itself ---------------------------
+
+    def describe_state(self, state) -> dict:
+        tool = state.tool
+        report = {
+            "joints_deg": [round(math.degrees(j), 1) for j in state.measured_joints or []],
+            "gripper_opening": round(float(state.gripper_opening or 0.0), 3),
+            "efforts": list(state.measured_joint_efforts or []),
+            "holding_object": self.held is not None,
+        }
+        if tool is not None:
+            rotation = quaternion_to_matrix(xyzw_to_wxyz(tool.quaternion))
+            report |= {
+                "tool_mm": mm(np.asarray(tool.position)),
+                "approach": np.round(rotation[:, 2], 3).tolist(),
+                "jaw_closing_axis": np.round(rotation[:, 0], 3).tolist(),
+            }
+        return report
+
+    async def free_preview(self, requests: list[tuple[np.ndarray, GraspOrientation]]) -> list:
+        answers = []
+        for (position, _orientation), pose in zip(
+            requests, await self._preview_batch(requests), strict=True
+        ):
+            if pose is None:
+                answers.append({"reachable": False})
+                continue
+            rotation = quaternion_to_matrix(xyzw_to_wxyz(pose.quaternion))
+            answers.append({
+                "reachable": True,
+                "position_error_mm": round(pose.position_error_meters * 1000, 1),
+                "orientation_error_deg": round(math.degrees(pose.orientation_error_radians), 1),
+                "joints_deg": [round(math.degrees(j), 1) for j in pose.joints],
+                "approach": np.round(rotation[:, 2], 3).tolist(),
+                "jaw_closing_axis": np.round(rotation[:, 0], 3).tolist(),
+            })
+        return answers
+
+    async def _finish_free_move(self, result) -> dict:
+        state = await self.arm.state()
+        if self.held is not None:
+            self.held["moved"] = True
+        return {
+            "outcome": str(result.outcome),
+            "detail": result.detail,
+            "completed": bool(result.completed),
+        } | self.describe_state(state)
+
+    async def free_move(
+        self, position: np.ndarray, orientation: GraspOrientation, speed: float, expectation: str
+    ) -> dict:
+        async with self._watched("contact" if self.held else "approach", expectation):
+            result = await self._move(position, orientation, speed)
+        return await self._finish_free_move(result)
+
+    async def free_joints(self, joints: list[float], speed: float, expectation: str) -> dict:
+        async with self._watched("contact" if self.held else "approach", expectation):
+            result = await self._move_joints(joints, speed)
+        return await self._finish_free_move(result)
+
+    async def grip(self, opening: float, expectation: str) -> dict:
+        """Set the jaws. Closing on something starts holding it; opening lets go."""
+        before = await self.arm.state()
+        async with self._watched("contact" if self.held else "approach", expectation):
+            await self.moving.set_gripper(float(np.clip(opening, 0.0, 1.0)))
+        state = await self.arm.state()
+        now = float(state.gripper_opening or 0.0)
+        report: dict = {}
+        if self.held is None and now < float(before.gripper_opening or 0.0) and (
+            opening <= 0.3 and now >= HELD_MINIMUM_OPENING and state.tool is not None
+        ):
+            self.held = {
+                "rotation": quaternion_to_matrix(xyzw_to_wxyz(state.tool.quaternion)),
+                "position": np.asarray(state.tool.position),
+                "opening": now,
+                "moved": False,
+            }
+            report["grasped"] = (
+                "Holding the object. Fixed-camera photos from now on are views of it in its "
+                "original place, as long as it does not slip."
+            )
+        elif self.held is not None and now > self.held["opening"] + 0.02:
+            report["released"] = True
+            report["object_moved_while_held"] = self.held["moved"]
+            self.held = None
+        elif opening <= 0.3 and now < HELD_MINIMUM_OPENING:
+            report["closed_on_nothing"] = True
+        return report | self.describe_state(state)
 
     async def _preview_batch(
         self, requests: list[tuple[np.ndarray, GraspOrientation]]
@@ -338,12 +481,31 @@ class ScannerRobot:
         return answers
 
     async def _move(self, position: np.ndarray, orientation, speed) -> object:
-        result = await self.moving.move_to_pose(
+        return await self._with_retry(lambda: self.moving.move_to_pose(
             WorldPositionMeters(position.tolist()), orientation, max_joint_speed=speed
+        ))
+
+    async def _move_joints(self, joints: list[float], speed) -> object:
+        return await self._with_retry(
+            lambda: self.moving.move_to_joints(joints, max_joint_speed=speed)
         )
+
+    async def _with_retry(self, command) -> object:
+        """Run a move; after a trip, recover. A trip the station itself suspects is a bad
+        temperature reading is retried once from where the arm stopped."""
+        result = await command()
         self._at_ready = False
         if str(result.outcome) in TRIP_OUTCOMES:
             await self._recover(f"{result.outcome}: {result.detail}")
+            if _suspect_temperature_reading(result):
+                # WHY: motors 4 and 5 each jumped straight from normal to 73-150 C in one
+                # cycle on 2026-11-29 and the arm was fine right after; the station's own
+                # detail calls this "two corrupted bus reads".
+                print("retrying once: the trip looks like a corrupted temperature read", flush=True)
+                await asyncio.sleep(RETRY_PAUSE_SECONDS)
+                result = await command()
+                if str(result.outcome) in TRIP_OUTCOMES:
+                    await self._recover(f"{result.outcome}: {result.detail}")
         return result
 
     async def _confirm(self, message: str) -> None:
@@ -395,11 +557,7 @@ class ScannerRobot:
             return
         self._hover = None
         roll = (await self.arm.state()).measured_joints[4]
-        result = await self.moving.move_to_joints(
-            [*READY_JOINTS, roll], max_joint_speed=TRAVEL_SPEED
-        )
-        if str(result.outcome) in TRIP_OUTCOMES:
-            await self._recover(f"{result.outcome}: {result.detail}")
+        result = await self._move_joints([*READY_JOINTS, roll], TRAVEL_SPEED)
         if not result.completed:
             raise MotionRefused(f"ready move {result.outcome}: {result.detail}")
         self._at_ready = True
@@ -570,6 +728,8 @@ class ScannerRobot:
     async def pick_and_show(
         self, center_xy: np.ndarray, object_top: float, width: float,
         angles_degrees: list[float], cameras: list, label: str,
+        *, show_underside: bool = False, grip_part: bool = False, depth: float | None = None,
+        side: bool = False,
     ) -> tuple[list[View], dict]:
         """Grasp the object from above, lift it a little, turn it in front of fixed cameras,
         then put it back as it was.
@@ -583,23 +743,37 @@ class ScannerRobot:
         radial = unit(np.array([center_xy[0], center_xy[1], 0.0]))
         closing = np.array([-radial[1], radial[0], 0.0])  # fixed jaw -> swinging jaw
         tip_height = max(object_top - GRIP_DEPTH, MINIMUM_GRIP_HEIGHT)
-        if object_top - tip_height > FINGER_LENGTH:
-            raise MotionRefused("the object is too tall above the grasp for the fingers")
         grasp = (
             np.array([center_xy[0], center_xy[1], tip_height])
             - (width / 2 + GRASP_CLEARANCE) * closing
         )
         start = grasp - SLIDE_IN * radial
         orientation = GraspOrientation(approach=TOP_DOWN, jaw_yaw_radians=GRASP_YAW)
-        lifted_options = [grasp + [0.0, 0.0, lift] for lift in LIFTS]
-        poses = await self._preview_batch(
+        lifted_options = [grasp + [0.0, 0.0, lift] for lift in (PART_LIFTS if grip_part else LIFTS)]
+        settle = PART_SETTLE_SECONDS if grip_part else SHOW_SETTLE_SECONDS
+        side = side or object_top - tip_height > FINGER_LENGTH
+        sway = (
+            " It is soft and held by one part, so the rest of it sags and sways below the "
+            "jaws; that is expected. Stop only if it drops or is dragged hard into the table."
+            if grip_part else ""
+        )
+        poses = [None, None] if side else await self._preview_batch(
             [(start, orientation), (grasp, orientation)]
             + [(lifted, orientation) for lifted in lifted_options]
         )
         if poses[0] is None or poses[1] is None:
+            # Too tall, or not reachable straight down: grip it from the side instead.
+            plan = await self._plan_side_grasp(
+                center_xy, object_top, width, depth if depth else width, radial
+            )
+            if plan is not None:
+                side = True
+                start, grasp, orientation, lifted_options, lifted_poses = plan
+                poses = [True, True, *lifted_poses]
+        if poses[0] is None or poses[1] is None:
             raise MotionRefused(
                 f"cannot grasp straight down with the fingertips at {tip_height * 1000:.0f} mm "
-                "there (the limit is about 73 mm); try a lower object_top or move the object "
+                "there (the limit is about 73 mm), nor from the side; move the object "
                 "18-25 cm from the base"
             )
         lifted = next(
@@ -611,8 +785,21 @@ class ScannerRobot:
         await self.moving.set_gripper(1.0)
         async with self._watched(
             "approach",
-            f"The open gripper comes straight down beside {label} and slides in so the "
-            "object ends up between the two fingertips. Nothing else is in the workspace.",
+            (
+                f"The open gripper, fingers pointing horizontally away from the arm, moves in "
+                f"beside {label} (sliding forward, or coming down from above with the jaws "
+                "straddling it) so the object ends up between the fingers. Nothing else is in "
+                "the workspace."
+                if side else
+                f"The open gripper comes straight down beside {label} and slides in so the "
+                "object ends up between the two fingertips. Nothing else is in the workspace."
+            )
+            + (
+                f" Only one narrow part of {label} goes between the fingertips; the rest of "
+                "the soft object lies right beside the fingers and may be brushed, which is "
+                "expected. The wrist camera may show the scene rotated."
+                if grip_part else ""
+            ),
         ):
             for target, speed, what in ((start, TRAVEL_SPEED, "approach"), (grasp, PUSH_SPEED, "slide in")):
                 result = await self._move(target, orientation, speed)
@@ -633,7 +820,13 @@ class ScannerRobot:
         views: list[View] = []
         skipped = []
         try:
-            for angle in angles_degrees:
+            if side and cameras:
+                views.extend(await self._present_faces(
+                    cameras, grasp_rotation, grasp_position, lifted, orientation,
+                    np.array([center_xy[0], center_xy[1], object_top / 2]),
+                    object_top, width, depth if depth else width, label, settle,
+                ))
+            for angle in [] if side else angles_degrees:
                 roll = grasp_joints[4] - math.radians(angle)
                 if not WRIST_ROLL_LIMITS[0] <= roll <= WRIST_ROLL_LIMITS[1]:
                     skipped.append(angle)
@@ -641,15 +834,12 @@ class ScannerRobot:
                 async with self._watched(
                     "contact",
                     f"{label} stays held between the jaws while the wrist turns it. It "
-                    "does not slip, tip or drop, and nothing else is in the workspace.",
+                    "does not slip, tip or drop, and nothing else is in the workspace." + sway,
                 ):
-                    turn = await self.moving.move_to_joints(
-                        [*grasp_joints[:4], roll], max_joint_speed=PUSH_SPEED
-                    )
+                    turn = await self._move_joints([*grasp_joints[:4], roll], PUSH_SPEED)
                 if str(turn.outcome) in TRIP_OUTCOMES:
-                    await self._recover(f"{turn.outcome}: {turn.detail}")
                     break
-                await asyncio.sleep(SHOW_SETTLE_SECONDS)
+                await asyncio.sleep(settle)
                 now = await self.arm.state()
                 # Object motion since the grasp, M = T_now * T_grasp^-1.
                 rotation = quaternion_to_matrix(xyzw_to_wxyz(now.tool.quaternion)) @ grasp_rotation.T
@@ -670,15 +860,24 @@ class ScannerRobot:
                         camera=camera.name,
                         fovy=camera.fovy,
                     ))
+            if show_underside and cameras and not side:
+                underside = await self._show_underside(
+                    cameras, grasp_rotation, grasp_position, label, sway=sway, settle=settle
+                )
+                views.extend(underside)
         finally:
             # Put it back as it was: same roll, same place. WHY: opening wide swings the
             # moving jaw up and out, which drags a tall object over; open just enough to
             # let go, rise clear of it, then slide out.
-            await self.moving.move_to_joints(grasp_joints, max_joint_speed=PUSH_SPEED)
+            await self._move_joints(grasp_joints, PUSH_SPEED)
             await self._move(grasp, orientation, PUSH_SPEED)
             await self.moving.set_gripper(min(1.0, held_opening + RELEASE_EXTRA_OPENING))
-            await self._move(lifted, orientation, PUSH_SPEED)
-            await self._move(lifted - SLIDE_IN * radial, orientation, PUSH_SPEED)
+            if side:
+                # Fingers are horizontal around it: back straight out, do not lift it.
+                await self._move(start, orientation, PUSH_SPEED)
+            else:
+                await self._move(lifted, orientation, PUSH_SPEED)
+                await self._move(lifted - SLIDE_IN * radial, orientation, PUSH_SPEED)
             await self.go_ready()
         report = {
             "views": [view.id for view in views],
@@ -686,11 +885,215 @@ class ScannerRobot:
             "grasp_fingertips_mm": mm(grasp),
             "lifted_mm": round(float(lifted[2] - grasp[2]) * 1000, 1),
             "held_gripper_opening": round(held_opening, 3),
+            "grasp": "side" if side else "top",
         }
+        if grip_part:
+            report["note"] = (
+                "Held by one part: the rest sagged, so these views show which features are "
+                "on which side but not exact shape or position."
+            )
         if reference is not None:
             after = await self.station.camera_jpeg(cameras[0].name)
             report["put_back_scene_change_percent"] = scene_change_percent(reference, after.jpeg)
         return views, report
+
+    async def _plan_side_grasp(
+        self, center_xy: np.ndarray, object_top: float, width: float, depth: float,
+        radial: np.ndarray,
+    ):
+        """Fingers horizontal and pointing away from the base, jaws closing sideways, about
+        half way up. Returns (start, grasp, orientation, lifted options, lifted poses) or
+        None when no such grasp is reachable."""
+        middle = SIDE_GRIP_FRACTION * object_top
+        heights = []
+        for step in SIDE_HEIGHT_STEPS:
+            height = float(np.clip(middle + step, MINIMUM_GRIP_HEIGHT + 0.02, object_top - 0.01))
+            if all(abs(height - known) > 1e-4 for known in heights):
+                heights.append(height)
+        # The fingers are FINGER_LENGTH long: on a deep object stop short of its centre so
+        # the palm stays off the near face.
+        inset = max(0.0, depth / 2 - (FINGER_LENGTH - SIDE_FINGER_INSET))
+        approach = ApproachDirection(radial.tolist())
+        probes = [
+            (np.array([center_xy[0], center_xy[1], height]) - inset * radial,
+             GraspOrientation(approach=approach, jaw_yaw_radians=yaw))
+            for height in heights for yaw in JAW_YAWS
+        ]
+        candidates = []
+        for (point, orientation), pose in zip(probes, await self._preview_batch(probes), strict=True):
+            if pose is None:
+                continue
+            jaw_axis = quaternion_to_matrix(xyzw_to_wxyz(pose.quaternion))[:, 0]
+            if abs(jaw_axis[2]) > 0.3:
+                continue  # jaws would close vertically
+            # WHY: previews show the fixed jaw -> swinging jaw direction is the tool's -X.
+            closing = -unit(np.array([jaw_axis[0], jaw_axis[1], 0.0]))
+            grasp = point - (width / 2 + GRASP_CLEARANCE) * closing
+            # WHY: a 5-DOF arm can only point within the vertical plane through the pan axis
+            # and the tool point, so aim along that plane at the shifted grasp point.
+            heading = unit(np.array([*(grasp[:2] - PAN_AXIS_XY), 0.0]))
+            orientation = GraspOrientation(
+                approach=ApproachDirection(heading.tolist()),
+                jaw_yaw_radians=orientation.jaw_yaw_radians,
+            )
+            # Slide in level from the base side, or (WHY: the fingers cannot point level that
+            # close to the base) drop in from above with the open jaws straddling it.
+            above = grasp + [0.0, 0.0, max(object_top - grasp[2] + 0.03, 0.05)]
+            for start in (grasp - SLIDE_IN * heading, above):
+                candidates.append((start, grasp, orientation))
+        for start, grasp, orientation in candidates:
+            lifted_options = [grasp + [0.0, 0.0, lift] for lift in SIDE_LIFTS]
+            poses = await self._preview_batch(
+                [(start, orientation), (grasp, orientation)]
+                + [(lifted, orientation) for lifted in lifted_options]
+            )
+            if poses[0] is not None and poses[1] is not None and any(poses[2:]):
+                return start, grasp, orientation, lifted_options, poses[2:]
+        return None
+
+    async def _present_faces(
+        self, cameras: list, grasp_rotation: np.ndarray, grasp_position: np.ndarray,
+        lifted: np.ndarray, lifted_orientation, center: np.ndarray, object_top: float,
+        width: float, depth: float, label: str, settle: float,
+    ) -> list[View]:
+        """Tip the held object so its bottom, flanks and back each face the first fixed
+        camera in turn, photographing each. Poses keep the whole object above the mat."""
+        eye = np.asarray(cameras[0].position)
+        outward = unit(np.array([eye[0], eye[1], 0.0]))
+        grip_height = float(grasp_position[2])
+        reach_out = float(np.hypot(max(grip_height, object_top - grip_height), max(width, depth) / 2))
+        lowest = reach_out + 0.015
+        heights = [height for height in PRESENT_HEIGHTS if height >= lowest] or [max(PRESENT_HEIGHTS)]
+        base_heading = math.atan2(outward[1], outward[0])
+        requests = []
+        for reach in PRESENT_REACHES:
+            for height in heights:
+                position = reach * outward + np.array([0.0, 0.0, height])
+                for elevation in PRESENT_ELEVATIONS_DEG:
+                    for heading in PRESENT_HEADINGS_DEG:
+                        h = base_heading + math.radians(heading)
+                        e = math.radians(elevation)
+                        direction = [math.cos(e) * math.cos(h), math.cos(e) * math.sin(h), math.sin(e)]
+                        for yaw in JAW_YAWS:
+                            requests.append((position, GraspOrientation(
+                                approach=ApproachDirection(direction), jaw_yaw_radians=yaw
+                            )))
+        poses = await self._preview_batch(requests)
+        radial = unit(np.array([center[0], center[1], 0.0]))
+        faces = {
+            "bottom": np.array([0.0, 0.0, -1.0]),
+            "left flank": np.array([-radial[1], radial[0], 0.0]),
+            "right flank": np.array([radial[1], -radial[0], 0.0]),
+            "back (side facing the arm)": -radial,
+        }
+        best: dict[str, tuple[float, tuple]] = {}
+        for request, pose in zip(requests, poses, strict=True):
+            if pose is None:
+                continue
+            rotation = quaternion_to_matrix(xyzw_to_wxyz(pose.quaternion)) @ grasp_rotation.T
+            translation = np.asarray(pose.position) - rotation @ grasp_position
+            toward_eye = unit(eye - (rotation @ center + translation))
+            for face, normal in faces.items():
+                angle = math.degrees(math.acos(float(np.clip((rotation @ normal) @ toward_eye, -1, 1))))
+                if angle <= SIDE_FACE_MAX_DEGREES and angle < best.get(face, (999.0,))[0]:
+                    best[face] = (angle, request)
+        views: list[View] = []
+        for face, (angle, (position, orientation)) in best.items():
+            async with self._watched(
+                "contact",
+                f"{label} stays held between the jaws while the arm lifts and tips it to show "
+                "its " + face + " to the fixed camera. It does not slip, drop or hit the table.",
+            ):
+                result = await self._move(position, orientation, PUSH_SPEED)
+            if not result.completed:
+                print(f"present {face}: move {result.outcome}: {result.detail}", flush=True)
+                if str(result.outcome) in TRIP_OUTCOMES:
+                    break
+                continue
+            await asyncio.sleep(settle)
+            now = await self.arm.state()
+            rotation = quaternion_to_matrix(xyzw_to_wxyz(now.tool.quaternion)) @ grasp_rotation.T
+            translation = np.asarray(now.tool.position) - rotation @ grasp_position
+            for camera in cameras:
+                frame = await self.station.camera_jpeg(camera.name)
+                camera_rotation = quaternion_to_matrix(np.asarray(camera.quaternion_wxyz))
+                views.append(self._record_view(
+                    frame.jpeg,
+                    f"{label} {face} ({camera.name})",
+                    position=rotation.T @ (np.asarray(camera.position) - translation),
+                    quaternion=matrix_to_quaternion(rotation.T @ camera_rotation),
+                    state=now,
+                    request={
+                        "presented_face": face,
+                        "planned_face_angle_deg": round(angle, 1),
+                        "gripper_opening": round(float(now.gripper_opening or 0.0), 3),
+                    },
+                    camera=camera.name,
+                    fovy=camera.fovy,
+                ))
+            # Back to the lifted grasp pose between faces, so each tip starts from a known place.
+            await self._move(lifted, lifted_orientation, PUSH_SPEED)
+        if not best:
+            print("present faces: no reachable pose shows any face to the fixed camera", flush=True)
+        return views
+
+    async def _show_underside(
+        self, cameras: list, grasp_rotation: np.ndarray, grasp_position: np.ndarray, label: str,
+        *, sway: str = "", settle: float = SHOW_SETTLE_SECONDS,
+    ) -> list[View]:
+        """Hold the object up with the fingers pointing at the first fixed camera, so that
+        camera sees the face that rested on the table. Returns no views when the arm cannot
+        reach such a pose; the caller still puts the object back."""
+        eye = np.asarray(cameras[0].position)
+        outward = unit(np.array([eye[0], eye[1], 0.0]))
+        requests = []
+        for height in UNDERSIDE_HEIGHTS:
+            for reach in UNDERSIDE_REACHES:
+                position = reach * outward + np.array([0.0, 0.0, height])
+                toward_camera = ApproachDirection(unit(eye - position).tolist())
+                for yaw in JAW_YAWS:
+                    requests.append(
+                        (position, GraspOrientation(approach=toward_camera, jaw_yaw_radians=yaw))
+                    )
+        poses = await self._preview_batch(requests)
+        choice = next(
+            (request for request, pose in zip(requests, poses, strict=True) if pose), None
+        )
+        if choice is None:
+            print("underside view: no reachable pose faces the fixed camera", flush=True)
+            return []
+        async with self._watched(
+            "contact",
+            f"{label} stays held between the jaws while it is lifted and tipped toward "
+            "the fixed camera. It does not slip or drop." + sway,
+        ):
+            result = await self._move(choice[0], choice[1], PUSH_SPEED)
+        if not result.completed:
+            print(f"underside view: move {result.outcome}: {result.detail}", flush=True)
+            return []
+        await asyncio.sleep(settle)
+        now = await self.arm.state()
+        # Object motion since the grasp, M = T_now * T_grasp^-1.
+        rotation = quaternion_to_matrix(xyzw_to_wxyz(now.tool.quaternion)) @ grasp_rotation.T
+        translation = np.asarray(now.tool.position) - rotation @ grasp_position
+        views = []
+        for camera in cameras:
+            frame = await self.station.camera_jpeg(camera.name)
+            camera_rotation = quaternion_to_matrix(np.asarray(camera.quaternion_wxyz))
+            views.append(self._record_view(
+                frame.jpeg,
+                f"{label} underside ({camera.name})",
+                position=rotation.T @ (np.asarray(camera.position) - translation),
+                quaternion=matrix_to_quaternion(rotation.T @ camera_rotation),
+                state=now,
+                request={
+                    "object_underside": True,
+                    "gripper_opening": round(float(now.gripper_opening or 0.0), 3),
+                },
+                camera=camera.name,
+                fovy=camera.fovy,
+            ))
+        return views
 
     def _record_view(
         self, jpeg: bytes, label: str, *, position, quaternion, state, request, camera, fovy

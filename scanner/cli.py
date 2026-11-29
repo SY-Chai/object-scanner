@@ -96,6 +96,7 @@ async def scan(arguments: argparse.Namespace) -> None:
                         tracer_provider=trace.NoOpTracerProvider(),
                     ),
                     optional_cameras=arguments.watch_camera,
+                    people_expected=arguments.people_nearby,
                 )
                 print(
                     f"Fast supervision: {arguments.fast_provider} {arguments.fast_model} "
@@ -109,6 +110,7 @@ async def scan(arguments: argparse.Namespace) -> None:
                 run_directory,
                 provider=arguments.provider,
                 loose_object=not arguments.fixed_object,
+                min_coverage=arguments.min_coverage,
             )
             try:
                 await agent.run(arguments.task, arguments.max_turns)
@@ -307,6 +309,11 @@ def main() -> None:
     )
     scan_command.add_argument("--task", default=DEFAULT_TASK)
     scan_command.add_argument(
+        "--min-coverage", type=float, default=85.0,
+        help="Percent of each part's surface that photos must have seen before the "
+        "agent may finish (default 85).",
+    )
+    scan_command.add_argument(
         "--fast-provider", choices=["openai", "anthropic", "gemini"], default="anthropic",
         help="Provider of the fast model that watches pick_and_show moves.",
     )
@@ -317,6 +324,10 @@ def main() -> None:
     scan_command.add_argument(
         "--watch-camera", action="append", default=[],
         help="Extra station camera the fast model sees, e.g. phone_pi. Repeatable.",
+    )
+    scan_command.add_argument(
+        "--people-nearby", action="store_true",
+        help="People work beside the arm: the fast model does not stop for hands in view.",
     )
     scan_command.add_argument("--max-turns", type=int, default=40)
     scan_command.set_defaults(handler=lambda a: asyncio.run(scan(a)))

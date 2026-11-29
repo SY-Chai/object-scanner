@@ -13,7 +13,11 @@ from google.genai import types
 from scanner import fixed_camera
 from scanner import model as mjcf
 from scanner import parts, texture
-from scanner.robot import MotionRefused, ScannerRobot
+import math
+
+from hebbian_rua.client.contract.station_api import ApproachDirection, GraspOrientation
+
+from scanner.robot import JAW_YAWS, PUSH_SPEED, TRAVEL_SPEED, MotionRefused, ScannerRobot
 
 SYSTEM_PROMPT = """\
 You are a real-to-sim modelling agent controlling an SO-101 robot arm with a wrist camera.
@@ -29,12 +33,20 @@ the achieved elevation and aim error. Refused viewpoints are normal: try another
 capture_scene_cameras photographs fixed cameras. A calibrated one (for example a camera
 in front of the arm, facing it) sees the object's far side at any size; its views are
 real views like the wrist's, so include them in write_model compare_view_ids.
-pick_and_show sees every side of objects too tall to orbit: it grips the object from above
-(fingertips at most ~73 mm up, so it holds the top 32 mm), turns it in front of the
-calibrated fixed cameras and puts it back. Measure its centre and width carefully first; a
+pick_and_show sees every side of objects too tall to orbit. Assume every loose object can be
+lifted, whatever its size or weight: use it for the bottom of anything that is not taped
+down. A short object is gripped from above (fingertips at most ~73 mm up, so it holds the
+top 32 mm) and turned in front of the calibrated fixed cameras. A taller one is gripped
+from the side at about half its height (or pass side true) and tipped so its bottom,
+flanks and back each face the fixed camera. Then it is put back. Measure its centre and width carefully first; a
 grasp off by more than ~10 mm can miss or knock it over. In the held views the arm and
 fingers cover part of the object and it may lean a few degrees in the soft jaws, so trust
-them for which features are on which side more than for exact sizes. If
+them for which features are on which side more than for exact sizes. A soft object wider
+than the jaws (a plush toy) can be held by one narrow part instead: give that part's
+centre, top and width (under ~65 mm across the jaws, i.e. along Y on the centre line; a
+limb or ear sticking out toward or away from the base is ideal) and set grip_part true.
+It is lifted clear so the rest hangs; use those views for coverage and for which features
+are where, not for shape. If
 put_back_scene_change_percent is above ~2 the object did not go back exactly: re-survey.
 orbit_view also sees the far side and flanks: the gripper points straight down over the object
 and the wrist roll swings the camera around it at ~65 deg elevation, ~150 mm away. Azimuth
@@ -42,6 +54,37 @@ and the wrist roll swings the camera around it at ~65 deg elevation, ~150 mm awa
 180 = its near face; roughly -65..-115 (the -Y side) is out of reach. It needs the object's
 top below ~60 mm so the open fingers clear it; the open jaw shows in the lower left of
 those images, and the far face is low in the frame.
+
+FREE MANIPULATION (compose any grip or motion yourself; the tools above are shortcuts)
+- arm_state reads the tool pose; preview_poses checks reachability without moving; move_to
+  goes to any pose; move_joints sets joints (relative true to nudge, e.g. only the wrist
+  roll, the 5th joint); gripper opens/closes; go_ready returns to the ready pose.
+- A pose is tool position (mm) + approach (unit vector palm -> fingertips, the direction
+  the fingers point) + jaw_yaw_deg (world-frame rotation of the jaws about the approach;
+  yaw+90 gives the perpendicular closing line). The tool point is the fixed jaw's inner
+  face at the fingertips. Results report jaw_closing_axis (tool +X); the swinging jaw
+  closes toward the fixed one along -jaw_closing_axis, so to grip something W mm wide
+  centred at C put the tool at C + (W/2 + 4 mm) * jaw_closing_axis with the jaws open,
+  then close. Jaws open ~70 mm; fingers are ~35 mm long. Opening 1 = fully open.
+- The arm is 5-DOF: the approach must lie in the vertical plane through the shoulder pan
+  axis at (39, 0) mm and the tool point. So for a tool at (x, y, z) use an approach whose
+  horizontal part is along (x - 39, y), tilted anywhere from straight down through
+  horizontal to upward; any other heading is unreachable. Straight down reaches
+  only ~73 mm high; horizontal reaches ~80 mm high at 28 cm out. Always preview first.
+- Closing on the object starts HOLDING it (the reply says grasped). While holding, any
+  lift, tilt, roll or swing is fine: capture_scene_cameras photos become views of the
+  object in its original place, so show each unseen face (bottom, flanks, back) to the
+  fixed camera and photograph it. Keep the whole object above the mat while moving it.
+  capture_view, orbit_view, poke and pick_and_show are refused while holding. Check each
+  held photo: if the object did not move with the jaws (it slipped or still rests on the
+  mat), call drop_views on those photos. Grip firmly (opening 0) on a part the jaws can
+  wrap, and lift a little first to confirm it comes up.
+- To put it back, return to where you grasped it, open, and back away along the approach.
+  If it moved while held, later photos may show it elsewhere: textures keep only the
+  photos up to the release, so call write_model right after.
+- speed: slow (default, for contact and holding) or normal (free travel). expectation: one
+  sentence of what the cameras should see during the move; a fast watcher stops the arm
+  if the scene disagrees.
 
 WORKFLOW
 1. Survey: capture_view from several elevations (e.g. 85, 60, 35). If the object is
@@ -58,7 +101,12 @@ WORKFLOW
    gives it physics. Then study the REAL | MODEL composites and the part sizes it reports,
    and fix size, shape, position and joint errors. Use replay_poke to check that joints, ranges, stiffness and damping
    reproduce what the real object did. Iterate until renders and replays match closely.
-4. finish with a short report of the parts, joints and remaining uncertainty.
+4. Cover every surface before finishing. write_model reports surface_seen_percent for
+   each part, and finish is refused while a part is below the required percentage. The
+   top needs a capture_view at elevation 85, the sides need orbit_view around the
+   object, and the bottom needs pick_and_show with show_underside true. Textures use
+   every photo taken so far, so take the missing view and call write_model again.
+5. finish with a short report of the parts, joints and remaining uncertainty.
 
 BLENDER RULES (write_model blender_script; geometry)
 - Python run in headless Blender with bpy, bmesh, math, mathutils, Vector, Matrix, Euler
@@ -161,10 +209,12 @@ TOOL_SPECS = [
     (
         "pick_and_show",
         "Grasp the object from above, lift it a few mm, turn it in front of the calibrated "
-        "fixed cameras and put it back. Returns one view per angle per camera. These are "
-        "views of the object in its ORIGINAL place (the scanner undoes the turn), so use them "
-        "in write_model compare_view_ids. Only for loose, light objects (under ~200 g) "
-        "narrower than ~65 mm across the jaws.",
+        "fixed cameras and put it back; objects too tall to grip from above are gripped from the "
+        "side and tipped to show their bottom, flanks and back. Returns views of the object in "
+        "its ORIGINAL place (the scanner undoes the motion), so use them in write_model "
+        "compare_view_ids. For any loose object, any weight. The jaws open 70 mm: give the "
+        "narrowest horizontal width across them, or hold a soft object by a narrow part "
+        "(set grip_part).",
         _schema(
             {
                 "center_xy_mm": {
@@ -182,9 +232,109 @@ TOOL_SPECS = [
                     "description": "Turns to photograph, counterclockwise seen from above. "
                     "Default [0, 90, 180, 240]; the wrist allows about 0..250.",
                 },
+                "depth_mm": {
+                    "type": "number",
+                    "description": "Its size along the line from the arm base, mm (default: "
+                    "width_mm). Used by the side grip so the palm stops short of the near face.",
+                },
+                "side": {
+                    "type": "boolean",
+                    "description": "Grip from the side even if a top grip would reach.",
+                },
+                "grip_part": {
+                    "type": "boolean",
+                    "description": "The centre, top and width given are of one narrow part "
+                    "(limb, ear, head, tag) of a soft object too wide to grip whole. It is "
+                    "lifted higher so the rest hangs clear of the table.",
+                },
+                "show_underside": {
+                    "type": "boolean",
+                    "description": "Also lift the object and tip its bottom toward the "
+                    "fixed camera for one photo of the underside before putting it back.",
+                },
             },
             ["center_xy_mm", "object_top_mm", "width_mm"],
         ),
+    ),
+    (
+        "arm_state",
+        "Current tool pose (position, approach, jaw_closing_axis), joints, gripper opening, "
+        "efforts and whether an object is held. No motion.",
+        _schema({}, []),
+    ),
+    (
+        "preview_poses",
+        "Check up to 64 poses without moving: reachable, errors, joints, resulting approach "
+        "and jaw_closing_axis. Give jaw_yaw_deg null to try 0, 90, 180 and 270.",
+        _schema(
+            {"poses": {"type": "array", "maxItems": 64, "items": _schema(
+            {
+                "position_mm": VECTOR | {"description": "Tool point, world mm."},
+                "approach": VECTOR | {"description": "Unit vector palm -> fingertips."},
+                "jaw_yaw_deg": {"type": ["number", "null"], "description": "Jaw yaw, world frame, deg; null tries all four."},
+            },
+            ["position_mm", "approach"],
+        )}},
+            ["poses"],
+        ),
+    ),
+    (
+        "move_to",
+        "Move the tool to any pose (see FREE MANIPULATION). Holds the object along if held.",
+        _schema(
+            {
+                "position_mm": VECTOR | {"description": "Tool point, world mm."},
+                "approach": VECTOR | {"description": "Unit vector palm -> fingertips."},
+                "jaw_yaw_deg": {"type": "number"},
+                "speed": {"type": "string", "enum": ["slow", "normal"]},
+                "expectation": {"type": "string"},
+            },
+            ["position_mm", "approach", "jaw_yaw_deg", "expectation"],
+        ),
+    ),
+    (
+        "move_joints",
+        "Move to joint angles in degrees: shoulder_pan, shoulder_lift, elbow_flex, "
+        "wrist_flex, wrist_roll. relative true adds them to the current angles (e.g. "
+        "[0,0,0,0,90] rolls the wrist 90 deg).",
+        _schema(
+            {
+                "joints_deg": {"type": "array", "items": {"type": "number"}, "minItems": 5, "maxItems": 5},
+                "relative": {"type": "boolean"},
+                "speed": {"type": "string", "enum": ["slow", "normal"]},
+                "expectation": {"type": "string"},
+            },
+            ["joints_deg", "expectation"],
+        ),
+    ),
+    (
+        "gripper",
+        "Set the jaw opening, 0 closed .. 1 fully open (~70 mm). Closing on the object "
+        "starts holding it; opening while holding releases it.",
+        _schema(
+            {"opening": {"type": "number"}, "expectation": {"type": "string"}},
+            ["opening", "expectation"],
+        ),
+    ),
+    (
+        "drop_views",
+        "Exclude views from textures, e.g. held photos where the object slipped and did not "
+        "move with the gripper. Stops tracking a held object. object_moved true also starts "
+        "a fresh survey (only photos from now on are used) when the object now rests "
+        "somewhere else.",
+        _schema(
+            {
+                "view_ids": {"type": "array", "items": {"type": "integer"}},
+                "reason": {"type": "string"},
+                "object_moved": {"type": "boolean"},
+            },
+            ["view_ids", "reason"],
+        ),
+    ),
+    (
+        "go_ready",
+        "Move to the ready pose (gripper up over the base). Carries a held object along.",
+        _schema({}, []),
     ),
     (
         "capture_scene_cameras",
@@ -246,6 +396,9 @@ TOOL_SPECS = [
     ),
 ]
 
+MAX_FINISH_REFUSALS = 3
+MOVED_SCENE_CHANGE_PERCENT = 2.0
+
 PLACEMENT = {
     # loose object: (workflow note, MJCF rule)
     True: (
@@ -283,6 +436,7 @@ class ScannerAgent:
         run_directory: Path,
         provider: str = "gemini",
         loose_object: bool = True,
+        min_coverage: float = 85.0,
     ) -> None:
         if provider not in PROVIDERS:
             raise ValueError(f"provider must be one of {PROVIDERS}")
@@ -300,6 +454,12 @@ class ScannerAgent:
         self.parts: parts.PartsBuild | None = None
         self.parts_builds = 0
         self.report: str | None = None
+        self.min_coverage = min_coverage
+        self.coverage: dict[str, float] = {}
+        self.finish_refusals = 0
+        self.fresh_from = 0
+        self.texture_until: int | None = None  # views from here on show a moved object
+        self.dropped_views: set[int] = set()  # e.g. "held" photos taken after a slip
         self.log = (run_directory / "transcript.md").open("a")
 
     def _instructions(self) -> str:
@@ -310,6 +470,7 @@ class ScannerAgent:
 
     # ----- tools -------------------------------------------------------------------
     async def capture_view(self, target_mm, elevation_deg, label, heading_offset_deg=0.0, distance_mm=170.0):
+        self._refuse_while_holding("capture_view")
         view = await self.robot.look_at(
             np.asarray(target_mm, dtype=float) / 1000,
             float(elevation_deg),
@@ -320,6 +481,7 @@ class ScannerAgent:
         return view.summary() | {"aim": view.request}, [(f"view {view.id}: {label}", Path(view.image).read_bytes())]
 
     async def orbit_view(self, center_xy_mm, object_top_mm, azimuth_deg, label):
+        self._refuse_while_holding("orbit_view")
         view = await self.robot.orbit_view(
             np.asarray(center_xy_mm, dtype=float)[:2] / 1000,
             float(object_top_mm) / 1000,
@@ -328,7 +490,11 @@ class ScannerAgent:
         )
         return view.summary() | {"orbit": view.request}, [(f"view {view.id}: {label}", Path(view.image).read_bytes())]
 
-    async def pick_and_show(self, center_xy_mm, object_top_mm, width_mm, angles_deg=None):
+    async def pick_and_show(
+        self, center_xy_mm, object_top_mm, width_mm, angles_deg=None, show_underside=False,
+        grip_part=False, depth_mm=None, side=False,
+    ):
+        self._refuse_while_holding("pick_and_show")
         cameras = [
             camera
             for name in await self.robot.station.camera_names()
@@ -346,9 +512,116 @@ class ScannerAgent:
             [float(angle) for angle in (angles_deg or [0, 90, 180, 240])],
             cameras,
             "held",
+            show_underside=bool(show_underside),
+            grip_part=bool(grip_part),
+            depth=float(depth_mm) / 1000 if depth_mm else None,
+            side=bool(side),
         )
         images = [(f"view {view.id}: {view.label}", Path(view.image).read_bytes()) for view in views]
+        if (report.get("put_back_scene_change_percent") or 0.0) > MOVED_SCENE_CHANGE_PERCENT:
+            # Held views match the pose before the grasp; later photos would not.
+            self.texture_until = len(self.robot.views)
+            report["object_moved"] = (
+                "It did not go back exactly. Textures keep the photos taken up to now and "
+                "ignore later ones, so call write_model now rather than taking more views."
+            )
         return report | {"view_summaries": [view.summary() for view in views]}, images
+
+    # ---- Free manipulation -------------------------------------------------------------
+
+    @staticmethod
+    def _orientation(approach, jaw_yaw_deg) -> GraspOrientation:
+        direction = np.asarray(approach, dtype=float)
+        direction = direction / np.linalg.norm(direction)
+        return GraspOrientation(
+            approach=ApproachDirection(direction.tolist()),
+            jaw_yaw_radians=math.radians(float(jaw_yaw_deg)),
+        )
+
+    @staticmethod
+    def _speed(speed):
+        return TRAVEL_SPEED if speed == "normal" else PUSH_SPEED
+
+    async def arm_state(self):
+        return self.robot.describe_state(await self.robot.arm.state()), []
+
+    async def preview_poses(self, poses):
+        requests, labels = [], []
+        for index, pose in enumerate(poses[:64]):
+            yaws = (
+                [math.degrees(y) for y in JAW_YAWS]
+                if pose.get("jaw_yaw_deg") is None else [pose["jaw_yaw_deg"]]
+            )
+            for yaw in yaws:
+                requests.append((
+                    np.asarray(pose["position_mm"], dtype=float) / 1000,
+                    self._orientation(pose["approach"], yaw),
+                ))
+                labels.append({"pose": index, "jaw_yaw_deg": yaw})
+        answers = await self.robot.free_preview(requests)
+        return {"previews": [label | answer for label, answer in zip(labels, answers, strict=True)]}, []
+
+    async def move_to(self, position_mm, approach, jaw_yaw_deg, expectation, speed="slow"):
+        self._robot_moved()
+        report = await self.robot.free_move(
+            np.asarray(position_mm, dtype=float) / 1000,
+            self._orientation(approach, jaw_yaw_deg),
+            self._speed(speed),
+            expectation,
+        )
+        return report, []
+
+    async def move_joints(self, joints_deg, expectation, relative=False, speed="slow"):
+        self._robot_moved()
+        target = [math.radians(float(value)) for value in joints_deg]
+        if relative:
+            current = list((await self.robot.arm.state()).measured_joints)
+            target = [now + delta for now, delta in zip(current, target, strict=True)]
+        return await self.robot.free_joints(target, self._speed(speed), expectation), []
+
+    async def gripper(self, opening, expectation):
+        report = await self.robot.grip(float(opening), expectation)
+        if report.get("released") and report.get("object_moved_while_held"):
+            self.texture_until = len(self.robot.views)
+            report["textures"] = (
+                "It moved while held, so it may not be exactly where it was. Textures keep "
+                "the photos taken up to now and ignore later ones: call write_model now."
+            )
+        return report, []
+
+    async def drop_views(self, view_ids, reason, object_moved=False):
+        self.dropped_views.update(int(v) for v in view_ids)
+        report = {"dropped_views": sorted(self.dropped_views), "reason": reason}
+        if self.robot.held is not None:
+            # A slip breaks the object-follows-gripper assumption from here on.
+            self.robot.held = None
+            report["holding"] = (
+                "No longer tracking a held object. If the jaws still hold it, open and close "
+                "them again where it rests to start tracking from there."
+            )
+        if object_moved:
+            self.fresh_from = len(self.robot.views)
+            self.texture_until = None
+            report["survey"] = (
+                "Starting a fresh survey: textures use only photos taken from now on, so "
+                "photograph the object again where it now rests."
+            )
+        return report, []
+
+    async def go_ready(self):
+        self._robot_moved()
+        await self.robot.go_ready()
+        return self.robot.describe_state(await self.robot.arm.state()), []
+
+    def _robot_moved(self) -> None:
+        self.robot._hover = None
+
+    def _refuse_while_holding(self, tool: str) -> None:
+        if self.robot.held is not None:
+            raise MotionRefused(
+                f"{tool} is refused while holding the object; put it back and open the "
+                "gripper first, or use move_to / move_joints / capture_scene_cameras"
+            )
 
     async def capture_scene_cameras(self):
         names = [
@@ -370,6 +643,7 @@ class ScannerAgent:
         return {"calibrated_views": calibrated, "uncalibrated_cameras": uncalibrated}, images
 
     async def poke(self, contact_mm, direction, depth_mm, label):
+        self._refuse_while_holding("poke")
         depth = min(max(float(depth_mm), 3.0), 30.0) / 1000
         poke = await self.robot.poke(
             np.asarray(contact_mm, dtype=float) / 1000,
@@ -382,7 +656,15 @@ class ScannerAgent:
             (f"poke {poke.id} {phase} (view {view_id})", Path(by_id[view_id].image).read_bytes())
             for phase, view_id in poke.views.items()
         ]
-        return poke.summary(), images
+        summary = poke.summary()
+        if (summary.get("scene_change_percent") or 0.0) > MOVED_SCENE_CHANGE_PERCENT:
+            # The poke slid the object: earlier photos no longer match where it is.
+            self.fresh_from = len(self.robot.views)
+            summary["object_moved"] = (
+                "The object moved. Photos taken before this poke are no longer used for "
+                "textures: take the overhead and side views again before write_model."
+            )
+        return summary, images
 
     async def write_model(self, mjcf_text, compare_view_ids=None, blender_script=None):
         if blender_script:
@@ -403,7 +685,16 @@ class ScannerAgent:
         survey = [view.id for view in self.robot.views if ":" not in view.label]
         view_ids = [int(v) for v in compare_view_ids] if compare_view_ids else survey[-4:]
         by_id = {view.id: view for view in self.robot.views}
-        texture_views = [by_id[v] for v in (view_ids if compare_view_ids else survey)]
+        # WHY: Comparing a few views must not hide the rest from the texture: the
+        # overhead photo is often the only one that shows a top face. Photos from before
+        # the object last moved show it somewhere else, so they are left out.
+        until = self.texture_until if self.texture_until is not None else len(by_id)
+        texture_views = [
+            by_id[v] for v in survey
+            if self.fresh_from <= v < until and v not in self.dropped_views
+        ] or [
+            by_id[v] for v in view_ids
+        ]
         parts_summary = self.parts.summary() if self.parts else {}
         try:
             mjcf.assemble(source_path, self.parts, version_path)
@@ -423,6 +714,11 @@ class ScannerAgent:
         latest = self.model_directory / "object.xml"
         shutil.copyfile(version_path, latest)
         self.model_path = latest
+        self.coverage = {
+            name: part["surface_seen_percent"]
+            for name, part in parts_summary.get("parts", {}).items()
+            if "surface_seen_percent" in part
+        }
         return {"version": self.model_versions, **report.summary(), **parts_summary}, [
             (f"REAL | MODEL view {view_id}", image) for view_id, image in composites.items()
         ]
@@ -437,6 +733,22 @@ class ScannerAgent:
         ]
 
     async def finish(self, report):
+        unseen = {
+            name: seen for name, seen in self.coverage.items() if seen < self.min_coverage
+        }
+        if unseen and self.finish_refusals < MAX_FINISH_REFUSALS:
+            self.finish_refusals += 1
+            return {
+                "error": "not finished: these parts have surfaces no photo saw",
+                "surface_seen_percent": unseen,
+                "required_percent": self.min_coverage,
+                "how": "Take the views that show the missing faces, then write_model "
+                "again: capture_view at elevation 85 for top faces; orbit_view at "
+                "azimuths 0, 60, 120, 180 and -150 for the sides; pick_and_show with "
+                "show_underside true for the bottom and the far sides. Say in the "
+                "report which faces stay unseen and why if a view is refused.",
+                "refusals_left": MAX_FINISH_REFUSALS - self.finish_refusals,
+            }, []
         self.report = report
         return {"finished": True, "model": str(self.model_path)}, []
 

@@ -15,6 +15,7 @@ from pydantic import ValidationError
 
 from scanner.fast_slow_agent import (
     FAST_SYSTEM_PROMPT,
+    PEOPLE_EXPECTED_NOTE,
     FastDecision,
     JsonModel,
     ObservationUnavailable,
@@ -39,6 +40,7 @@ class FastSupervisor:
         *,
         optional_cameras: Sequence[str] = (),
         timeout_seconds: float = 10.0,
+        people_expected: bool = False,
         stop: Callable[[], Awaitable[object]] | None = None,
         announce: Callable[[str], None] = print,
     ) -> None:
@@ -61,7 +63,7 @@ class FastSupervisor:
         ) + (
             "\nThis move cannot take an offset. If it needs one, answer replan and say "
             "which way the target is off."
-        )
+        ) + (PEOPLE_EXPECTED_NOTE if people_expected else "")
 
     async def tick(self, phase: Phase, expectation: str) -> FastDecision:
         failure: str | None = None

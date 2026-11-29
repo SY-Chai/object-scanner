@@ -35,7 +35,13 @@ CAMERA_HOUSING = ("wrist_camera_mount_link", CAMERA_BOARD)
 
 
 def arm_model_path() -> Path | None:
-    return next(iter(sorted(RUA_ROOT.glob(ARM_MODEL_PATTERN))), None)
+    # WHY: The model comes from the RUA checkout's cache when the scanner lives inside
+    # one, and otherwise from this project's own .cache (same pinned files).
+    for root in (RUA_ROOT, Path(__file__).resolve().parents[1]):
+        found = next(iter(sorted(root.glob(ARM_MODEL_PATTERN))), None)
+        if found is not None:
+            return found
+    return None
 
 
 def add_arm(spec: mujoco.MjSpec) -> bool:

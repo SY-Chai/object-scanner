@@ -34,7 +34,13 @@ DEPTH_TOLERANCE = 0.002  # metres between the point and the rendered surface
 AGREEMENT_DISTANCE = 0.12  # RGB distance (0..1) from the best view's colour to blend a view in
 PADDING_TEXELS = 4  # grow islands so texture filtering never reads the empty background
 EMISSION = 0.6
-ARM_MARGIN = 3  # render pixels around the arm's outline also count as hidden
+ARM_MARGIN = 6  # render pixels around the arm's outline also count as hidden
+# WHY: the real TPU fingers are bulkier than the arm model and the rendered arm can sit a
+# few pixels off the photo's, so white claw leaked past a thin margin onto the object.
+# The arm mask also takes in photo pixels near it that match the arm's own colour there.
+ARM_GROW = True
+ARM_GROW_BAND = 24  # render pixels beyond the rendered arm the grown mask may reach
+ARM_COLOUR_DISTANCE = 0.16  # RGB distance (0..1) from the arm's median photo colour
 MAXIMUM_SHIFT = 20  # render pixels the photo may sit from the recorded pose
 EDGE_BLUR = 2.0
 ALIGN_ARM_MARGIN = 6  # arm edges are not object edges: ignore photo gradients near the arm
@@ -263,11 +269,11 @@ def cameras(
                 ids = np.where(segmentation[..., 1] == mujoco.mjtObj.mjOBJ_GEOM, segmentation[..., 0], -1)
                 on_arm = arm_geoms[ids]  # -1 indexes the trailing False
                 object_ids = np.where(on_arm | (ids == table), -1, ids)
-                blocked = ndimage.binary_dilation(on_arm, iterations=ARM_MARGIN) if on_arm.any() else on_arm
                 rotation = np.zeros(9)
                 mujoco.mju_quat2Mat(rotation, np.asarray(view.camera_quaternion_wxyz, float))
                 photo = Image.open(view.image).convert("RGB")
                 small = np.asarray(photo.resize((width, height)), float) / 255
+                blocked = arm_mask(small, on_arm)
                 result.append(
                     Camera(
                         image=np.asarray(photo, float) / 255,
@@ -280,6 +286,24 @@ def cameras(
                     )
                 )
     return result
+
+
+def arm_mask(photo: np.ndarray, on_arm: np.ndarray) -> np.ndarray:
+    """Photo pixels showing the arm: the rendered arm, grown into neighbouring pixels of the
+    arm's own colour (the real fingers are bulkier than the model and may sit a few pixels
+    off), plus a margin."""
+    if not on_arm.any():
+        return on_arm
+    grown = on_arm
+    if ARM_GROW:
+        core = ndimage.binary_erosion(on_arm, iterations=2)
+        core = core if core.sum() > 50 else on_arm
+        colour = np.median(photo[core], axis=0)
+        similar = np.linalg.norm(photo - colour, axis=2) < ARM_COLOUR_DISTANCE
+        band = ndimage.binary_dilation(on_arm, iterations=ARM_GROW_BAND)
+        labels, _count = ndimage.label((band & similar) | on_arm)
+        grown = np.isin(labels, np.unique(labels[on_arm]))
+    return ndimage.binary_dilation(grown, iterations=ARM_MARGIN)
 
 
 def blend(

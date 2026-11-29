@@ -16,11 +16,14 @@ from PIL import Image, ImageDraw
 from scanner import fixed_camera, pointing
 from scanner.robot import JAW_YAWS, TRAVEL_SPEED, MotionRefused, ScannerRobot
 
-GRID_X = (0.14, 0.20, 0.26, 0.32)
-GRID_Y = (-0.10, 0.0, 0.10)
-GRID_Z = (0.08, 0.14, 0.20)
-# Fingertips forward or angled down, so they face a camera in front of the arm.
-APPROACH_ELEVATIONS = (0, 30, 60)
+# WHY: a fixed camera low in front of the arm (phone_pi) only sees about 13 cm above the
+# mat, and less near the base; higher or closer points left the fingertip out of frame.
+GRID_X = (0.20, 0.25, 0.30, 0.35)
+GRID_Y = (-0.12, 0.0, 0.12)
+GRID_Z = (0.04, 0.08, 0.12)
+# Fingertips angled down or forward, so they face a camera in front of the arm; angled down
+# first, which keeps the gripper body off the mat at the low points.
+APPROACH_ELEVATIONS = (30, 60, 0)
 CONCURRENT_LOOKUPS = 5
 
 

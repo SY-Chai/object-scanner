@@ -34,7 +34,9 @@ The plush model squishes on a spring-loaded slide and springs back, as the real 
 under a 16 mm press; its head, limbs, tail and tag swing on jointed links. Its texture still
 shows seams where the modelled limbs do not quite match the real shape.
 
-<img src="docs/images/keyswitch-model.jpg" alt="MuJoCo model of a mechanical keyswitch keychain with its keycap and chain" width="320">
+| Real keyswitch | Scanned model |
+| --- | --- |
+| <img src="docs/images/keyswitch-photo.jpg" alt="Mechanical keyswitch keychain with an F10 keycap on the scanning mat" width="320"> | <img src="docs/images/keyswitch-model.jpg" alt="MuJoCo model of the keyswitch keychain with its keycap and chain" width="320"> |
 
 The keyswitch keychain: the keycap is a spring-loaded slide with 4 mm of travel that
 returns when released, and the chain is a string of jointed links.

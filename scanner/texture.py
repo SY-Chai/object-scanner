@@ -45,6 +45,9 @@ MAXIMUM_SHIFT = 20  # render pixels the photo may sit from the recorded pose
 EDGE_BLUR = 2.0
 ALIGN_ARM_MARGIN = 6  # arm edges are not object edges: ignore photo gradients near the arm
 ALIGN_MINIMUM_GAIN = 1.05  # keep the recorded pose unless a shift scores clearly better
+GAIN_SAMPLE_SIZE = 256  # texture size used only to sample points for colour matching
+GAIN_LIMITS = (0.6, 1.7)  # per-channel gain a photo may get to match the others
+GAIN_MINIMUM_TEXELS = 200
 CHUNK = 200_000  # texels blended at once: bounds memory at views x CHUNK samples
 
 
@@ -146,6 +149,8 @@ class Camera:
     blocked: np.ndarray  # (dh, dw) photo pixels on or next to the arm
     offset: np.ndarray  # photo pixels the object sits from where the recorded pose puts it
     fovy: float
+    camera_name: str | None = None  # None: the wrist camera
+    gain: np.ndarray | None = None  # per-channel colour gain matching it to the other photos
 
     def sample(self, points: np.ndarray, normals: np.ndarray):
         """Colours and weights of the points this photo sees; weight 0 where it does not."""
@@ -187,6 +192,8 @@ class Camera:
         if not visible.any():
             return colours, weights
         colours[visible] = bilinear(self.image, photo_column[visible], photo_row[visible])
+        if self.gain is not None:
+            colours[visible] = np.clip(colours[visible] * self.gain, 0.0, 1.0)
         weights[visible] = cosine[visible] ** VIEW_WEIGHT_POWER / forward[visible] ** 2
         return colours, weights
 
@@ -283,6 +290,7 @@ def cameras(
                         blocked=blocked,
                         offset=align(small, object_ids, on_arm) * photo.size[0] / width,
                         fovy=view.fovy or fovy,
+                        camera_name=view.camera,
                     )
                 )
     return result
@@ -306,6 +314,55 @@ def arm_mask(photo: np.ndarray, on_arm: np.ndarray) -> np.ndarray:
     return ndimage.binary_dilation(grown, iterations=ARM_MARGIN)
 
 
+def consensus(colours: np.ndarray, weights: np.ndarray) -> np.ndarray:
+    """Per texel, the colour the photos agree on most: each view's colour scores the
+    summed weight of the views within AGREEMENT_DISTANCE of it.
+
+    WHY: taking the single most head-on view let one wrong photo (the mat or claw beside a
+    slightly misplaced model, a sagging held object) paint whole patches; with several
+    views on a texel, the majority now outvotes it."""
+    support = np.full(weights.shape, -1.0, np.float32)
+    for view in range(len(colours)):
+        near = np.linalg.norm(colours - colours[view][None], axis=2) < AGREEMENT_DISTANCE
+        support[view] = np.where(weights[view] > 0, (weights * near).sum(axis=0), -1.0)
+    # Ties (e.g. one view only) fall back to the most head-on view.
+    support += weights * 1e-6
+    return colours[support.argmax(axis=0), np.arange(weights.shape[1])]
+
+
+def match_colours(parts_: list[Path], cameras_: list[Camera]) -> None:
+    """Give each photo a per-channel gain so the same surface has the same colour in every
+    photo (the wrist camera's white balance differs from the fixed camera's). The fixed
+    cameras, when present, keep their colours and the rest are matched to them."""
+    points, normals = [], []
+    for obj in parts_:
+        surface = rasterize(obj, GAIN_SAMPLE_SIZE)
+        points.append(surface.points)
+        normals.append(surface.normals)
+    if not points or not sum(len(chunk) for chunk in points):
+        return
+    points, normals = np.concatenate(points), np.concatenate(normals)
+    for _round in range(2):
+        samples = [camera.sample(points, normals) for camera in cameras_]
+        weights = np.stack([weight for _, weight in samples])
+        colours = np.stack([colour for colour, _ in samples])
+        shared = (weights > 0).sum(axis=0) >= 2
+        target = consensus(colours, weights)
+        for camera, colour, weight in zip(cameras_, colours, weights, strict=True):
+            mask = shared & (weight > 0)
+            if mask.sum() < GAIN_MINIMUM_TEXELS:
+                continue
+            ratio = np.median(target[mask], axis=0) / np.maximum(np.median(colour[mask], axis=0), 0.02)
+            current = camera.gain if camera.gain is not None else np.ones(3)
+            camera.gain = np.clip(current * ratio, *GAIN_LIMITS)
+    fixed = [camera.gain for camera in cameras_ if camera.camera_name and camera.gain is not None]
+    if fixed:
+        anchor = np.median(np.stack(fixed), axis=0)
+        for camera in cameras_:
+            if camera.gain is not None:
+                camera.gain = np.clip(camera.gain / anchor, *GAIN_LIMITS)
+
+
 def blend(
     points: np.ndarray, normals: np.ndarray, cameras_: list[Camera]
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -314,8 +371,7 @@ def blend(
     weights = np.stack([weight for _, weight in samples])  # (views, texels)
     colours = np.stack([colour for colour, _ in samples])  # (views, texels, 3)
     seen = weights.max(axis=0) > 0
-    texels = np.arange(weights.shape[1])
-    best = colours[weights.argmax(axis=0), texels]
+    best = consensus(colours, weights)
     agree = np.linalg.norm(colours - best[None], axis=2) < AGREEMENT_DISTANCE
     kept = weights * agree
     total = kept.sum(axis=0)
@@ -386,6 +442,9 @@ def bake(
         if model.geom_type[geom] == mujoco.mjtGeom.mjGEOM_MESH
     }
     cameras_ = cameras(model, data, views, fovy, arm)
+    match_colours(
+        [part.visual for name, part in build.parts.items() if name in used], cameras_
+    )
     return {
         name: bake_part(name, part.visual, part.area_mm2, cameras_, output)
         for name, part in build.parts.items()
@@ -401,7 +460,7 @@ def apply(model_path: Path, textures: dict[str, TexturedPart]) -> None:
             name=f"{name}__photo", type=mujoco.mjtTexture.mjTEXTURE_2D,
             file=str(textured.file.resolve()),
         )
-        material = spec.add_material(name=f"{name}__photo", emission=EMISSION, specular=0.1)
+        material = spec.add_material(name=f"{name}__photo", emission=EMISSION, specular=0.0, shininess=0.0)
         material.textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = texture.name
         for geom in spec.geoms:
             if geom.type == mujoco.mjtGeom.mjGEOM_MESH and geom.meshname == name:

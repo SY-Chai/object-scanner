@@ -20,6 +20,25 @@ replaying each real poke on the model.
                                       MuJoCo world, so the sim arm can use the digital twin
 ```
 
+## Results on the real arm
+
+Scanned on a physical SO-101 with the wrist camera and a fixed phone camera in front of the
+arm. The agent pressed, lifted and turned each object itself, then baked the photos onto the
+parts it modelled in Blender.
+
+| Real plush | Scanned model |
+| --- | --- |
+| <img src="docs/images/plush-photo.jpg" alt="Yellow plush toy lying on its back on the scanning mat" width="320"> | <img src="docs/images/plush-model.jpg" alt="MuJoCo model of the plush with its photo texture" width="320"> |
+
+The plush model squishes on a spring-loaded slide and springs back, as the real one did
+under a 16 mm press; its head, limbs, tail and tag swing on jointed links. Its texture still
+shows seams where the modelled limbs do not quite match the real shape.
+
+<img src="docs/images/keyswitch-model.jpg" alt="MuJoCo model of a mechanical keyswitch keychain with its keycap and chain" width="320">
+
+The keyswitch keychain: the keycap is a spring-loaded slide with 4 mm of travel that
+returns when released, and the chain is a string of jointed links.
+
 ## Layout
 
 | Path | What it does |

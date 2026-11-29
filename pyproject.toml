@@ -1,0 +1,34 @@
+[project]
+name = "object-scanner"
+version = "0.1.0"
+description = "A robot-use agent that scans a real object with an SO-101 and builds an articulated MuJoCo model of it"
+requires-python = ">=3.12"
+dependencies = [
+    "hebbian-rua==0.1.8",
+    "google-genai>=3.1.0",
+    "openai>=3.49.0",
+    "mujoco>=3.3",
+    "numpy>=2.0",
+    "pillow>=11.0",
+    "python-dotenv>=1.0",
+]
+
+[project.scripts]
+scanner = "scanner.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""
+module-name = "scanner"
+
+[tool.uv]
+# The parent RUA checkout builds hebbian-rua from Rust source; this project uses the
+# prebuilt PyPI wheel instead, so no Rust toolchain is needed.
+exclude-newer = "3 days"
+exclude-newer-package = { hebbian-rua = false }
+
+[tool.uv.workspace]
+members = []
